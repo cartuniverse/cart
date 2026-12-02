@@ -12,6 +12,7 @@ import {
   ChevronRight,
   ChevronLeft,
   Eye,
+  ImageOff,
   Flame,
   Check,
   Award,
@@ -25,6 +26,8 @@ import {
 } from "lucide-react"
 import type { DailyDesignLog } from "@/lib/types"
 import { getWeeklyAllDesignLogs } from "@/lib/supabase"
+import { ExtraContentReview } from "@/components/extra-content-review"
+import { SocialPublishStatus } from "@/components/social-publish-status"
 
 interface DirectorViewProps {
   directorName?: string
@@ -280,6 +283,17 @@ export function DirectorView({
       }
     })
   }, [currentWeekMonday])
+
+  const ordinaryByOwner = useMemo(() => {
+    const out: Record<string, number> = {}
+    for (const l of weekLogs) {
+      const total =
+        l.formatClHistorias + l.formatClMovimiento + l.formatClPost + l.formatClHistoriaProducto +
+        l.formatClHistoriaInteractiva + l.formatMtHistorias + l.formatMtCarruseles
+      out[l.designerId] = (out[l.designerId] ?? 0) + total
+    }
+    return out
+  }, [weekLogs])
 
   const loadWeekData = async () => {
     setLoading(true)
@@ -1056,6 +1070,19 @@ export function DirectorView({
       </div>
 
       {/* ======================================================== */}
+      {/* 4B. CONTENIDO ADICIONAL (EXTRAORDINARIO), SEPARADO DEL PLAN */}
+      {/* ======================================================== */}
+      <div className="mt-8">
+        <SocialPublishStatus weekDates={weekDays.map(w => w.iso)} />
+      </div>
+      <div className="mt-8">
+        <ExtraContentReview
+          weekDates={weekDays.map(w => w.iso)}
+          ordinaryByOwner={ordinaryByOwner}
+        />
+      </div>
+
+      {/* ======================================================== */}
       {/* 5. MODAL LIGHTBOX PARA VER CAPTURA EN PANTALLA COMPLETA   */}
       {/* ======================================================== */}
       {previewModal.isOpen && (
@@ -1184,23 +1211,25 @@ function CreativeItemCard({
         </p>
       </div>
 
-      {item.url && (
+      {item.url ? (
         <div className="relative shrink-0">
-          <span
-            className="text-emerald-700 dark:text-emerald-300 hover:text-emerald-900 dark:hover:text-emerald-100 p-1 rounded-lg transition inline-flex items-center"
-            title="Click para ver en pantalla completa"
+          {/* Miniatura cuadrada de la evidencia (secundaria: la tarjeta sigue siendo la protagonista) */}
+          <div
+            className="w-10 h-10 rounded-lg overflow-hidden border border-black/10 dark:border-white/15 shadow-xs bg-surface cursor-zoom-in"
+            title="Evidencia · click para ver en pantalla completa"
           >
-            <Eye className="w-3.5 h-3.5" />
-          </span>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={item.url} alt={`Evidencia: ${item.title}`} loading="lazy" className="w-full h-full object-cover" />
+          </div>
 
-          {/* Miniatura emergente en hover */}
+          {/* Imagen ampliada al pasar el cursor */}
           {isHovered && (
-            <div className="absolute right-0 bottom-full mb-2 z-40 w-44 rounded-2xl overflow-hidden shadow-2xl bg-surface border border-border p-1.5 pointer-events-none transform animate-fadeIn">
+            <div className="absolute right-0 bottom-full mb-2 z-40 w-56 rounded-2xl overflow-hidden shadow-2xl bg-surface border border-border p-1.5 pointer-events-none transform animate-fadeIn">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={item.url}
                 alt={item.title}
-                className="w-full h-28 object-cover rounded-xl"
+                className="w-full h-40 object-cover rounded-xl"
               />
               <div className="px-1 py-1 text-center">
                 <span className="text-[10px] font-bold text-text-primary block truncate">
@@ -1211,7 +1240,15 @@ function CreativeItemCard({
             </div>
           )}
         </div>
-      )}
+      ) : item.completed ? (
+        // Formato marcado como hecho pero sin evidencia adjunta
+        <div
+          className="w-10 h-10 shrink-0 rounded-lg border border-dashed border-emerald-700/30 dark:border-emerald-300/30 flex items-center justify-center text-emerald-700/50 dark:text-emerald-300/50"
+          title="Sin evidencia adjunta"
+        >
+          <ImageOff className="w-4 h-4" />
+        </div>
+      ) : null}
     </div>
   )
 }

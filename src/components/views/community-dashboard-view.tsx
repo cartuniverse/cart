@@ -16,7 +16,7 @@ import {
   Video,
   X,
 } from "lucide-react";
-import { getWeeklyCommunityLogs } from "@/lib/supabase";
+import { getEvidence, getWeeklyCommunityLogs } from "@/lib/supabase";
 import type { DailyCommunityLog } from "@/lib/types";
 
 function InstagramIcon({ className = "w-4 h-4" }: { className?: string }) {
@@ -163,24 +163,24 @@ export function CommunityDashboardView({
     getWeeklyCommunityLogs(weekISODates, "Montana").then((logs) => {
       setWeeklyLogsMT(logs);
     });
-    if (typeof window !== "undefined") {
-      setStoryCaptures({
-        cl: {
-          video:
-            localStorage.getItem(`community_story_capture_${todayIso}_Casa Luifer_video`) ||
-            localStorage.getItem(`community_story_capture_${todayIso}_Casa Luifer`),
-          producto: localStorage.getItem(`community_story_capture_${todayIso}_Casa Luifer_producto`),
-          interactiva: localStorage.getItem(`community_story_capture_${todayIso}_Casa Luifer_interactiva`),
-        },
-        mt: {
-          video:
-            localStorage.getItem(`community_story_capture_${todayIso}_Montana_video`) ||
-            localStorage.getItem(`community_story_capture_${todayIso}_Montana`),
-          producto: localStorage.getItem(`community_story_capture_${todayIso}_Montana_producto`),
-          interactiva: localStorage.getItem(`community_story_capture_${todayIso}_Montana_interactiva`),
-        },
-      });
-    }
+    getEvidence([todayIso], "valentina-c")
+      .then((items) => {
+        const last = (project: string, key: string) =>
+          items.filter((e) => e.projectName === project && e.formatKey === key).map((e) => e.url).pop() ?? null;
+        setStoryCaptures({
+          cl: {
+            video: last("Casa Luifer", "historiaOrganica"),
+            producto: last("Casa Luifer", "historiaProducto"),
+            interactiva: last("Casa Luifer", "historiaInteractiva"),
+          },
+          mt: {
+            video: last("Montana", "historiaOrganica"),
+            producto: last("Montana", "historiaProducto"),
+            interactiva: last("Montana", "historiaInteractiva"),
+          },
+        });
+      })
+      .catch((e) => console.error("No se pudo cargar la evidencia:", e));
   }, [weekISODates, todayIso]);
 
   useEffect(() => {

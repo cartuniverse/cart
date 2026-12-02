@@ -23,6 +23,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  getCanonicalDesignerId,
   getDailyDesignLog,
   getMonthlyDesignLogs,
   getWeeklyDesignLogs,
@@ -30,6 +31,9 @@ import {
   uploadDesignCapture,
 } from "@/lib/supabase";
 import type { DailyDesignLog } from "@/lib/types";
+import { EvidenceRequiredModal } from "@/components/evidence-required-modal";
+import { ExtraContentButton } from "@/components/extra-content-button";
+import { CLOSED_DAY_MESSAGE, isEditableDay, isValidEvidenceUrl, missingEvidenceKeys, validateEvidenceFile } from "@/lib/evidence";
 
 // ─── Tipos internos ───────────────────────────────────────────────────────────
 type FormatKey = "clHistorias" | "clMovimiento" | "clPost" | "clHistoriaProducto" | "clHistoriaInteractiva" | "mtHistorias" | "mtCarruseles";
@@ -50,7 +54,7 @@ type DayPlan = {
 };
 
 // Cronograma de SAMUEL — CL alterna: Lun/Mié/Vie = Historia producto · Mar/Jue = Historia interactiva
-const SAMUEL_WEEK_PLAN: Record<number, DayPlan> = {
+export const SAMUEL_WEEK_PLAN: Record<number, DayPlan> = {
   1: {
     label: "Lunes", shortLabel: "L",
     clTheme: "Traje hombre",
@@ -136,7 +140,7 @@ const SAMUEL_WEEK_PLAN: Record<number, DayPlan> = {
 };
 
 // Cronograma de MIGUEL — CL alterna: Lun/Mié/Vie = Historia producto · Mar/Jue = Historia interactiva
-const MIGUEL_WEEK_PLAN: Record<number, DayPlan> = {
+export const MIGUEL_WEEK_PLAN: Record<number, DayPlan> = {
   1: {
     label: "Lunes", shortLabel: "L",
     clTheme: "Traje hombre",
@@ -273,6 +277,12 @@ export function DesignerDailyView({
   const [notes, setNotes] = useState<NotesState>(emptyNotes);
   const [isSaving, setIsSaving] = useState(false);
   const [showSaved, setShowSaved] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [dayLoaded, setDayLoaded] = useState(false);
+  const [hadLog, setHadLog] = useState(false); // el día ya tenía un registro guardado
+  // El aviso y el rojo SOLO aparecen después de pulsar "Guardar día" (no al pulsar "+")
+  const [attemptedSave, setAttemptedSave] = useState(false);
+  const [showEvidenceModal, setShowEvidenceModal] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [weeklyLogs, setWeeklyLogs] = useState<Record<string, DailyDesignLog>>({});
   const [monthLogs, setMonthLogs] = useState<Record<string, DailyDesignLog>>({});
@@ -291,7 +301,15 @@ export function DesignerDailyView({
 
   // Cargar registro del día y semana actual
   useEffect(() => {
-    getDailyDesignLog(currentISO, designerId).then((log) => {
+    let active = true;
+    // Mientras carga (o si falla) NO se puede guardar: evita pisar datos reales con ceros.
+    setDayLoaded(false);
+    setAttemptedSave(false);
+    setShowEvidenceModal(false);
+    setSaveError(null);
+    getDailyDesignLog(currentISO, designerId, true).then((log) => {
+      if (!active) return;
+      setHadLog(!!log);
       if (log) {
         setCounts({
           clHistorias: log.formatClHistorias,
@@ -316,8 +334,14 @@ export function DesignerDailyView({
         setNotes(emptyNotes());
       }
       setHasUnsavedChanges(false);
+      setDayLoaded(true);
+    }).catch((e) => {
+      if (!active) return;
+      console.error(e);
+      setSaveError(e instanceof Error ? e.message : "No se pudo cargar el día. Recarga la página.");
     });
-    getWeeklyDesignLogs(weekISOs, designerId).then(setWeeklyLogs);
+    getWeeklyDesignLogs(weekISOs, designerId).then((w) => { if (active) setWeeklyLogs(w); });
+    return () => { active = false; };
   }, [currentISO, designerId, weekISOs]);
 
   // Sincronizar mes visible si se cambia de fecha a otro mes
@@ -332,18 +356,47 @@ export function DesignerDailyView({
     getMonthlyDesignLogs(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, designerId).then(setMonthLogs);
   }, [calendarMonth, designerId]);
 
+  // Requisito 4.4: solo el día de hoy es editable; los días pasados son de solo lectura.
+  const isEditable = isEditableDay(currentISO);
+
   const updateCount = (key: FormatKey, delta: number) => {
+    if (!isEditable) return;
     setCounts((p) => ({ ...p, [key]: Math.max(0, p[key] + delta) }));
     setHasUnsavedChanges(true);
   };
 
   const updateNote = (key: FormatKey, value: string) => {
+    if (!isEditable) return;
     setNotes((p) => ({ ...p, [key]: value }));
     setHasUnsavedChanges(true);
   };
 
+  // Formatos con piezas > 0 que no tienen captura válida (URL en el servidor)
+  const missingFormats = useMemo(
+    () => missingEvidenceKeys(counts, Object.fromEntries(Object.entries(notes).map(([k, v]) => [k, v ? [v] : []])) as Partial<Record<FormatKey, string[]>>),
+    [counts, notes]
+  );
+
   const handleSave = async () => {
+    if (!dayLoaded) return;
+    if (!isEditable) {
+      setSaveError(CLOSED_DAY_MESSAGE);
+      return;
+    }
+    if (missingFormats.length > 0) {
+      // Recién aquí (al guardar) se marcan en rojo las tarjetas y se muestra el modal
+      setAttemptedSave(true);
+      setSaveError(null);
+      setShowEvidenceModal(true);
+      return;
+    }
+    // Un día nuevo sin ninguna pieza no se puede guardar (no habría evidencia que respalde nada)
+    if (!hadLog && Object.values(counts).every((n) => n === 0)) {
+      setSaveError("No hay piezas registradas. Suma al menos una pieza y adjunta su captura de pantalla para guardar el día.");
+      return;
+    }
     setIsSaving(true);
+    setSaveError(null);
     try {
       const saved = await saveDailyDesignLog({
         date: currentISO, designerId, designerName,
@@ -354,6 +407,8 @@ export function DesignerDailyView({
         notesClHistoriaProducto: notes.clHistoriaProducto, notesClHistoriaInteractiva: notes.clHistoriaInteractiva,
         notesMtHistorias: notes.mtHistorias, notesMtCarruseles: notes.mtCarruseles,
       });
+      setHadLog(true);
+      setAttemptedSave(false);
       setWeeklyLogs((p) => ({ ...p, [currentISO]: saved }));
       setMonthLogs((p) => ({ ...p, [currentISO]: saved }));
       setHasUnsavedChanges(false);
@@ -362,6 +417,9 @@ export function DesignerDailyView({
       setTimeout(() => setShowSaved(false), 2500);
     } catch (e) {
       console.error(e);
+      // Los datos NO llegaron al servidor: se mantiene "sin guardar" y se avisa.
+      setHasUnsavedChanges(true);
+      setSaveError(e instanceof Error ? e.message : "No se pudo guardar. Intenta de nuevo.");
     } finally {
       setIsSaving(false);
     }
@@ -460,10 +518,22 @@ export function DesignerDailyView({
             Hoy
           </button>
 
+          <ExtraContentButton role="disenador_ai" ownerId={getCanonicalDesignerId(designerId)} ownerName={designerName} />
+
+          {saveError && (
+            <span
+              role="alert"
+              title={saveError}
+              className="max-w-[420px] text-right leading-tight text-[11px] font-semibold text-red-600 dark:text-red-400"
+            >
+              ⚠ No se guardó en el servidor: {saveError}
+            </span>
+          )}
+
           {/* BOTÓN GUARDAR DÍA DESTACADO Y PROMINENTE */}
           <motion.button
             onClick={handleSave}
-            disabled={isSaving}
+            disabled={isSaving || !dayLoaded || !isEditable}
             whileHover={{ scale: 1.04 }}
             whileTap={{ scale: 0.96 }}
             animate={
@@ -511,6 +581,24 @@ export function DesignerDailyView({
           </motion.button>
         </div>
       </header>
+
+      {/* Requisito 4.4: banner de día cerrado / recordatorio de evidencia obligatoria */}
+      {!isEditable ? (
+        <div role="status" className="mx-5 mt-4 rounded-xl bg-amber-500/10 border border-amber-500/40 px-4 py-2.5 text-[12px] font-semibold text-amber-700 dark:text-amber-300">
+          🔒 {CLOSED_DAY_MESSAGE}
+        </div>
+      ) : null}
+
+      <EvidenceRequiredModal
+        open={showEvidenceModal}
+        missing={[
+          ...todayPlan.cl.map((f) => ({ ...f, brand: "Casa Luifer" })),
+          ...todayPlan.mt.map((f) => ({ ...f, brand: "Montana" })),
+        ]
+          .filter((f) => missingFormats.includes(f.key))
+          .map((f) => `${f.title} · ${f.brand}`)}
+        onClose={() => setShowEvidenceModal(false)}
+      />
 
       {/* ── Body ── */}
       <div className="flex-1 overflow-y-auto p-5">
@@ -612,6 +700,8 @@ export function DesignerDailyView({
                       note={notes[f.key]}
                       designerId={designerId}
                       date={currentISO}
+                      readOnly={!isEditable}
+                      showMissing={attemptedSave}
                       onDelta={(d) => updateCount(f.key, d)}
                       onNote={(v) => updateNote(f.key, v)}
                     />
@@ -651,6 +741,8 @@ export function DesignerDailyView({
                       note={notes[f.key]}
                       designerId={designerId}
                       date={currentISO}
+                      readOnly={!isEditable}
+                      showMissing={attemptedSave}
                       onDelta={(d) => updateCount(f.key, d)}
                       onNote={(v) => updateNote(f.key, v)}
                     />
@@ -682,7 +774,7 @@ export function DesignerDailyView({
 
                 <motion.button
                   onClick={handleSave}
-                  disabled={isSaving}
+                  disabled={isSaving || !dayLoaded || !isEditable}
                   whileHover={{ scale: 1.03 }}
                   whileTap={{ scale: 0.96 }}
                   className="w-full sm:w-auto h-10 px-5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[12.5px] flex items-center justify-center gap-2 shadow-md cursor-pointer shrink-0 transition"
@@ -1051,7 +1143,7 @@ export function DesignerDailyView({
 // ─── Sub-componente FormatRow ─────────────────────────────────────────────────
 function FormatRow({
   formatKey, title, hint, count, perWeek, weekTotal, brandColor, bgSoft, borderSoft,
-  note, designerId, date, onDelta, onNote,
+  note, designerId, date, readOnly, showMissing, onDelta, onNote,
 }: {
   formatKey: FormatKey;
   title: string;
@@ -1065,6 +1157,8 @@ function FormatRow({
   note: string;
   designerId: string;
   date: string;
+  readOnly: boolean;
+  showMissing: boolean;
   onDelta: (d: number) => void;
   onNote: (v: string) => void;
 }) {
@@ -1074,19 +1168,22 @@ function FormatRow({
   const [uploadError, setUploadError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const hasImage = note.startsWith("http") || note.startsWith("data:image");
+  // Evidencia válida = URL en el servidor. Un base64 local ya NO cuenta (requisito 4.4).
+  const hasImage = isValidEvidenceUrl(note);
+  // Rojo SOLO tras pulsar "Guardar día" y mientras siga faltando la captura
+  const missingCapture = showMissing && count > 0 && !hasImage;
 
   async function handleUpload(file: File) {
+    if (readOnly) return;
+    const fileError = validateEvidenceFile(file);
+    if (fileError) { setUploadError(fileError); return; }
     setUploading(true);
     setUploadError(null);
     const url = await uploadDesignCapture(file, designerId, date, formatKey);
     if (url) {
       onNote(url);
     } else {
-      const reader = new FileReader();
-      reader.onload = (ev) => { if (ev.target?.result) onNote(ev.target.result as string); };
-      reader.readAsDataURL(file);
-      setUploadError("Supabase no disponible · guardado local");
+      setUploadError("No se pudo subir la captura. Revisa tu conexión e inténtalo de nuevo; sin captura no se puede guardar el día.");
     }
     setUploading(false);
   }
@@ -1119,7 +1216,7 @@ function FormatRow({
   return (
     <div
       className={`rounded-2xl border p-4 flex flex-col gap-3 transition-all ${
-        isDone ? doneBgClass : "bg-transparent border-[var(--border)]"
+        missingCapture ? "bg-rose-500/5 border-rose-500/60" : isDone ? doneBgClass : "bg-transparent border-[var(--border)]"
       }`}
     >
       {/* Title row */}
@@ -1142,7 +1239,7 @@ function FormatRow({
 
       {/* Stepper */}
       <div className="rounded-xl bg-white dark:bg-surface-2 border border-[var(--border)] flex items-center gap-2 px-3 py-2">
-        <motion.button type="button" onClick={() => onDelta(-1)} disabled={count <= 0}
+        <motion.button type="button" onClick={() => onDelta(-1)} disabled={count <= 0 || readOnly}
           whileHover={count > 0 ? { scale: 1.1 } : {}} whileTap={count > 0 ? { scale: 0.88 } : {}}
           className="w-7 h-7 rounded-lg flex items-center justify-center bg-surface-2 text-text-secondary hover:text-text-primary disabled:opacity-30 disabled:cursor-not-allowed transition cursor-pointer shrink-0">
           <Minus className="w-3.5 h-3.5" />
@@ -1153,9 +1250,9 @@ function FormatRow({
             className="text-[20px] font-bold text-text-primary leading-none">{count}</motion.span>
           <span className="text-[11px] text-text-tertiary">hoy</span>
         </div>
-        <motion.button type="button" onClick={() => onDelta(1)}
+        <motion.button type="button" onClick={() => onDelta(1)} disabled={readOnly}
           whileHover={{ scale: 1.1 }} whileTap={{ scale: 0.88 }}
-          className="w-7 h-7 rounded-lg bg-[#111113] text-white flex items-center justify-center hover:opacity-90 transition cursor-pointer shrink-0">
+          className="w-7 h-7 rounded-lg bg-[#111113] text-white flex items-center justify-center hover:opacity-90 transition cursor-pointer shrink-0 disabled:opacity-30 disabled:cursor-not-allowed">
           <Plus className="w-3.5 h-3.5" />
         </motion.button>
       </div>
@@ -1171,7 +1268,7 @@ function FormatRow({
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={note} alt="Captura de pieza" className="w-full h-full object-cover" />
           <div className="absolute inset-0 bg-black/0 group-hover:bg-black/40 transition-all flex items-start justify-end p-2 pointer-events-none group-hover:pointer-events-auto">
-            <button
+            {!readOnly && <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
@@ -1182,8 +1279,12 @@ function FormatRow({
               className="opacity-0 group-hover:opacity-100 scale-90 group-hover:scale-100 w-7 h-7 rounded-lg bg-black/70 hover:bg-rose-600 text-white flex items-center justify-center shadow-md transition-all duration-200 cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
-            </button>
+            </button>}
           </div>
+        </div>
+      ) : readOnly ? (
+        <div className="rounded-xl border border-dashed border-[var(--border)] bg-surface-2/40 flex items-center justify-center px-3 py-5">
+          <span className="text-[11px] text-text-tertiary">Sin captura registrada</span>
         </div>
       ) : (
         <div
@@ -1193,14 +1294,14 @@ function FormatRow({
         >
           <Camera className="w-5 h-5 text-text-tertiary group-hover:text-text-secondary transition" />
           <span className="text-[11px] text-text-tertiary group-hover:text-text-secondary transition text-center leading-snug">
-            Pega captura o sube imagen de la pieza
+            {missingCapture ? "Captura obligatoria: pega o sube la imagen de la pieza" : "Pega captura o sube imagen de la pieza"}
           </span>
           <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleFileChange} />
         </div>
       )}
 
       {uploadError && (
-        <p className="text-[10px] text-amber-600 leading-tight px-0.5">{uploadError}</p>
+        <p className="text-[10px] text-rose-600 dark:text-rose-400 leading-tight px-0.5">{uploadError}</p>
       )}
     </div>
   );

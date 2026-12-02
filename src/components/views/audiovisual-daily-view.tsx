@@ -210,6 +210,8 @@ export function AudiovisualDailyView({
 
   const [isSaving, setIsSaving] = useState(false);
   const [showSavedFeedback, setShowSavedFeedback] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [dayLoaded, setDayLoaded] = useState(false);
 
   // Registro de la semana para el panel derecho "ESTA SEMANA"
   const weekDays = useMemo(() => getWeekDays(selectedDate), [selectedDate]);
@@ -219,8 +221,12 @@ export function AudiovisualDailyView({
 
   // Cargar datos del día seleccionado y de la semana
   useEffect(() => {
+    let active = true;
+    setDayLoaded(false);
+    setSaveError(null);
     const iso = toISODate(selectedDate);
-    getDailyVideoLog(iso, currentProjectName).then((log) => {
+    getDailyVideoLog(iso, currentProjectName, "andres-m", true).then((log) => {
+      if (!active) return;
       if (log) {
         setCounts({
           disneySub30: log.formatDisneySub30,
@@ -248,12 +254,18 @@ export function AudiovisualDailyView({
           avatarYapping: "",
         });
       }
+      setDayLoaded(true);
+    }).catch((e) => {
+      if (!active) return;
+      console.error(e);
+      setSaveError(e instanceof Error ? e.message : "No se pudo cargar el día. Recarga la página.");
     });
 
     // Cargar semana
     getWeeklyVideoLogs(weekISOStrings, currentProjectName).then((res) => {
-      setWeeklyLogs(res);
+      if (active) setWeeklyLogs(res);
     });
+    return () => { active = false; };
   }, [selectedDate, currentProjectName, weekISOStrings]);
 
   // Navegación de días
@@ -287,7 +299,9 @@ export function AudiovisualDailyView({
 
   // Guardar día
   const handleSaveDay = async () => {
+    if (!dayLoaded) return;
     setIsSaving(true);
+    setSaveError(null);
     const iso = toISODate(selectedDate);
 
     try {
@@ -316,6 +330,7 @@ export function AudiovisualDailyView({
       setTimeout(() => setShowSavedFeedback(false), 2500);
     } catch (err) {
       console.error("Error guardando día:", err);
+      setSaveError(err instanceof Error ? err.message : "No se pudo guardar. Intenta de nuevo.");
     } finally {
       setIsSaving(false);
     }
@@ -417,10 +432,20 @@ export function AudiovisualDailyView({
             Hoy
           </button>
 
+          {saveError && (
+            <span
+              role="alert"
+              title={saveError}
+              className="max-w-[260px] truncate text-[11px] font-semibold text-red-600 dark:text-red-400"
+            >
+              ⚠ No se guardó en el servidor: {saveError}
+            </span>
+          )}
+
           {/* Botón Guardar Día */}
           <motion.button
             onClick={handleSaveDay}
-            disabled={isSaving}
+            disabled={isSaving || !dayLoaded}
             whileHover={{ scale: 1.03 }}
             whileTap={{ scale: 0.95 }}
             animate={showSavedFeedback ? { scale: [1, 1.08, 1] } : {}}

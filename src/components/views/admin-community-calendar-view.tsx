@@ -15,7 +15,7 @@ import {
   TrendingUp,
   X,
 } from "lucide-react";
-import { getWeeklyCommunityLogs } from "@/lib/supabase";
+import { getEvidence, getWeeklyCommunityLogs } from "@/lib/supabase";
 import type { DailyCommunityLog } from "@/lib/types";
 
 function getMondayToFriday(date: Date): Date[] {
@@ -84,52 +84,21 @@ export function AdminCommunityCalendarView() {
       setWeeklyLogs(logs);
     });
 
-    if (typeof window !== "undefined") {
-      const caps: Record<string, { video: string[]; producto: string[]; interactiva: string[] }> = {};
-      weekISODates.forEach((iso) => {
-        const parseList = (key: string, fallbackKey?: string): string[] => {
-          const raw = localStorage.getItem(key);
-          if (raw) {
-            try {
-              const parsed = JSON.parse(raw);
-              if (Array.isArray(parsed)) return parsed;
-              if (typeof parsed === "string" && parsed) return [parsed];
-            } catch {
-              if (raw) return [raw];
-            }
-          }
-          if (fallbackKey) {
-            const fallbackRaw = localStorage.getItem(fallbackKey);
-            if (fallbackRaw) {
-              try {
-                const p = JSON.parse(fallbackRaw);
-                if (Array.isArray(p)) return p;
-                if (typeof p === "string" && p) return [p];
-              } catch {
-                return [fallbackRaw];
-              }
-            }
-          }
-          return [];
-        };
-
-        caps[iso] = {
-          video: parseList(
-            `community_story_captures_${iso}_${selectedBrand}_video`,
-            `community_story_capture_${iso}_${selectedBrand}_video`
-          ),
-          producto: parseList(
-            `community_story_captures_${iso}_${selectedBrand}_producto`,
-            `community_story_capture_${iso}_${selectedBrand}_producto`
-          ),
-          interactiva: parseList(
-            `community_story_captures_${iso}_${selectedBrand}_interactiva`,
-            `community_story_capture_${iso}_${selectedBrand}_interactiva`
-          ),
-        };
-      });
-      setCapturesByDay(caps);
-    }
+    // Evidencia (capturas de historias) desde Supabase: visible para cualquier usuario autorizado
+    getEvidence(weekISODates, "valentina-c", selectedBrand)
+      .then((items) => {
+        const caps: Record<string, { video: string[]; producto: string[]; interactiva: string[] }> = {};
+        weekISODates.forEach((iso) => {
+          const of = (key: string) => items.filter((e) => e.date === iso && e.formatKey === key).map((e) => e.url);
+          caps[iso] = {
+            video: of("historiaOrganica"),
+            producto: of("historiaProducto"),
+            interactiva: of("historiaInteractiva"),
+          };
+        });
+        setCapturesByDay(caps);
+      })
+      .catch((e) => console.error("No se pudo cargar la evidencia:", e));
   }, [weekISODates, selectedBrand]);
 
   useEffect(() => {

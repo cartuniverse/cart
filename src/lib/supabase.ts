@@ -1,10 +1,53 @@
 import { createClient } from "@supabase/supabase-js";
+import { MAX_QUANTITY, MIN_DESCRIPTION, type ExtraRole, type ExtraStatus } from "./extra-content";
+import { CLOSED_DAY_MESSAGE, currentWeekBogota, isEditableDay, validateEvidenceFile } from "./evidence";
 import type { Client, DailyCommunityLog, DailyDesignLog, DailyVideoLog, Person, Project, Task } from "./types";
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
 const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
 
 export const supabase = url && anon ? createClient(url, anon) : null;
+
+/**
+ * Error de guardado en el servidor. Las funciones saveDaily*Log lo lanzan cuando
+ * Supabase rechaza o no confirma la escritura, para que la UI NO muestre "Guardado"
+ * cuando los datos solo quedaron en el localStorage del navegador.
+ */
+export class SaveError extends Error {
+  detail?: unknown;
+  constructor(message: string, detail?: unknown) {
+    super(message);
+    this.name = "SaveError";
+    this.detail = detail;
+  }
+}
+
+/**
+ * Aviso global y visible de un fallo contra Supabase (lo muestra <DbStatus/> como toast).
+ * Se usa en las funciones que devuelven false/null al fallar, para que NINGÚN botón falle en silencio.
+ */
+export function notifyDbError(action: string, error?: unknown) {
+  const reason =
+    typeof error === "string"
+      ? error
+      : error && typeof error === "object" && "message" in error
+      ? String((error as { message?: unknown }).message ?? "")
+      : "";
+  const message = reason ? `${action}: ${reason}` : action;
+  console.error("[db-error]", message, error);
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("cart:db-error", { detail: { message } }));
+  }
+}
+
+function describeDbError(
+  error: { message?: string; code?: string; hint?: string | null } | null | undefined
+): string {
+  if (!error) return "El servidor no confirmó el guardado (0 filas afectadas; revisa las policies RLS).";
+  return [error.message, error.code ? `código ${error.code}` : "", error.hint ?? ""]
+    .filter(Boolean)
+    .join(" · ");
+}
 
 export async function getPeople(): Promise<Person[]> {
   if (!supabase) return [];
@@ -165,6 +208,7 @@ export async function createPersonInDb(
 
     if (error) {
       console.error("Error creating person in Supabase:", error.message);
+      notifyDbError("No se pudo crear la persona", error.message);
       return null;
     }
 
@@ -192,6 +236,7 @@ export async function createPersonInDb(
     };
   } catch (err) {
     console.error("Error creating person:", err);
+      notifyDbError("No se pudo crear la persona", err);
     return null;
   }
 }
@@ -230,11 +275,13 @@ export async function updatePersonInDb(
 
     if (error) {
       console.error("Error updating person in Supabase:", error.message);
+      notifyDbError("No se pudo actualizar la persona", error.message);
       return false;
     }
     return true;
   } catch (err) {
     console.error("Error updating person:", err);
+      notifyDbError("No se pudo actualizar la persona", err);
     return false;
   }
 }
@@ -245,11 +292,13 @@ export async function deletePersonFromDb(id: string): Promise<boolean> {
     const { error } = await supabase.from("people").delete().eq("id", id);
     if (error) {
       console.error("Error deleting person from Supabase:", error.message);
+      notifyDbError("No se pudo eliminar la persona", error.message);
       return false;
     }
     return true;
   } catch (err) {
     console.error("Error deleting person:", err);
+      notifyDbError("No se pudo eliminar la persona", err);
     return false;
   }
 }
@@ -260,11 +309,13 @@ export async function deleteClientFromDb(id: string): Promise<boolean> {
     const { error } = await supabase.from("clients").delete().eq("id", id);
     if (error) {
       console.error("Error deleting client from Supabase:", error.message);
+      notifyDbError("No se pudo eliminar el cliente", error.message);
       return false;
     }
     return true;
   } catch (err) {
     console.error("Error deleting client:", err);
+      notifyDbError("No se pudo eliminar el cliente", err);
     return false;
   }
 }
@@ -301,6 +352,7 @@ export async function createTaskInDb(
 
     if (error) {
       console.error("Error creating task:", error.message);
+      notifyDbError("No se pudo crear la tarea", error.message);
       return null;
     }
 
@@ -312,6 +364,7 @@ export async function createTaskInDb(
     };
   } catch (err) {
     console.error("Error creating task:", err);
+      notifyDbError("No se pudo crear la tarea", err);
     return null;
   }
 }
@@ -328,11 +381,13 @@ export async function updateTaskStatusInDb(
       .eq("id", taskId);
     if (error) {
       console.error("Error updating task status:", error.message);
+      notifyDbError("No se pudo cambiar el estado de la tarea", error.message);
       return false;
     }
     return true;
   } catch (err) {
     console.error("Error updating task status:", err);
+      notifyDbError("No se pudo cambiar el estado de la tarea", err);
     return false;
   }
 }
@@ -346,11 +401,13 @@ export async function deleteTaskFromDb(taskId: string): Promise<boolean> {
       .eq("id", taskId);
     if (error) {
       console.error("Error deleting task:", error.message);
+      notifyDbError("No se pudo eliminar la tarea", error.message);
       return false;
     }
     return true;
   } catch (err) {
     console.error("Error deleting task:", err);
+      notifyDbError("No se pudo eliminar la tarea", err);
     return false;
   }
 }
@@ -415,6 +472,29 @@ export async function createProjectInDb(project: Omit<Project, "id"> & { id?: st
     createdAt: new Date().toISOString(),
   };
 
+  if (!supabase) {
+    notifyDbError("No se pudo crear el proyecto", "Supabase no está configurado");
+    throw new SaveError("Supabase no está configurado: el proyecto no se guardó.");
+  }
+
+  const { data, error } = await supabase
+    .from("projects")
+    .insert({
+      id: newProj.id,
+      name: newProj.name,
+      description: newProj.description,
+      color: newProj.color,
+      emoji: newProj.emoji,
+    })
+    .select()
+    .maybeSingle();
+
+  if (error || !data) {
+    notifyDbError("No se pudo crear el proyecto", describeDbError(error));
+    throw new SaveError(describeDbError(error), error);
+  }
+
+  // Solo tras confirmar en la base se refleja en la caché local
   if (typeof window !== "undefined") {
     const cached = localStorage.getItem("cart_projects");
     const list: Project[] = cached ? JSON.parse(cached) : [...DEFAULT_PROJECTS];
@@ -422,24 +502,21 @@ export async function createProjectInDb(project: Omit<Project, "id"> & { id?: st
     localStorage.setItem("cart_projects", JSON.stringify(list));
   }
 
-  if (supabase) {
-    try {
-      await supabase.from("projects").insert({
-        id: newProj.id,
-        name: newProj.name,
-        description: newProj.description,
-        color: newProj.color,
-        emoji: newProj.emoji,
-      });
-    } catch (e) {
-      console.error("Error inserting project in supabase:", e);
-    }
-  }
-
   return newProj;
 }
 
 export async function deleteProjectFromDb(id: string): Promise<boolean> {
+  if (!supabase) {
+    notifyDbError("No se pudo eliminar el proyecto", "Supabase no está configurado");
+    throw new SaveError("Supabase no está configurado: el proyecto no se eliminó.");
+  }
+
+  const { error } = await supabase.from("projects").delete().eq("id", id);
+  if (error) {
+    notifyDbError("No se pudo eliminar el proyecto", describeDbError(error));
+    throw new SaveError(describeDbError(error), error);
+  }
+
   if (typeof window !== "undefined") {
     const cached = localStorage.getItem("cart_projects");
     if (cached) {
@@ -447,15 +524,6 @@ export async function deleteProjectFromDb(id: string): Promise<boolean> {
       localStorage.setItem("cart_projects", JSON.stringify(list.filter((p) => p.id !== id)));
     }
   }
-
-  if (supabase) {
-    try {
-      await supabase.from("projects").delete().eq("id", id);
-    } catch (e) {
-      console.error("Error deleting project in supabase:", e);
-    }
-  }
-
   return true;
 }
 
@@ -466,7 +534,8 @@ export async function deleteProjectFromDb(id: string): Promise<boolean> {
 export async function getDailyVideoLog(
   date: string,
   projectName = "Casa Luifer",
-  creatorId = "andres-m"
+  creatorId = "andres-m",
+  strict = false
 ): Promise<DailyVideoLog | null> {
   const localKey = `cart_videolog_${date}_${projectName}_${creatorId}`;
 
@@ -489,6 +558,7 @@ export async function getDailyVideoLog(
 
     if (error) {
       console.error("Error fetching daily video log:", error);
+      if (strict) throw new SaveError(`No se pudo cargar el día: ${describeDbError(error)}`, error);
     }
 
     if (data) {
@@ -515,6 +585,7 @@ export async function getDailyVideoLog(
     }
   } catch (err) {
     console.error("Error in getDailyVideoLog:", err);
+    if (strict) throw err instanceof Error ? err : new SaveError("No se pudo cargar el día.");
   }
 
   if (typeof window !== "undefined") {
@@ -561,30 +632,37 @@ export async function saveDailyVideoLog(
     }
   }
 
-  if (supabase) {
-    try {
-      await supabase.from("daily_video_logs").upsert(
-        {
-          id: finalId,
-          date: log.date,
-          creator_id: log.creatorId,
-          creator_name: log.creatorName,
-          project_name: log.projectName,
-          format_disney_sub30: log.formatDisneySub30,
-          format_disney_gala: log.formatDisneyGala,
-          format_movimiento: log.formatMovimiento,
-          format_avatar_yapping: log.formatAvatarYapping,
-          notes_disney_sub30: log.notesDisneySub30 || "",
-          notes_disney_gala: log.notesDisneyGala || "",
-          notes_movimiento: log.notesMovimiento || "",
-          notes_avatar_yapping: log.notesAvatarYapping || "",
-          updated_at: now,
-        },
-        { onConflict: "date,creator_id,project_name" }
-      );
-    } catch (err) {
-      console.error("Error upserting daily video log in supabase:", err);
-    }
+  if (!supabase) {
+    throw new SaveError("Supabase no está configurado: el día solo quedó en este navegador.");
+  }
+
+  const { data: saved, error: upsertError } = await supabase
+    .from("daily_video_logs")
+    .upsert(
+      {
+        id: finalId,
+        date: log.date,
+        creator_id: log.creatorId,
+        creator_name: log.creatorName,
+        project_name: log.projectName,
+        format_disney_sub30: log.formatDisneySub30,
+        format_disney_gala: log.formatDisneyGala,
+        format_movimiento: log.formatMovimiento,
+        format_avatar_yapping: log.formatAvatarYapping,
+        notes_disney_sub30: log.notesDisneySub30 || "",
+        notes_disney_gala: log.notesDisneyGala || "",
+        notes_movimiento: log.notesMovimiento || "",
+        notes_avatar_yapping: log.notesAvatarYapping || "",
+        updated_at: now,
+      },
+      { onConflict: "date,creator_id,project_name" }
+    )
+    .select()
+    .maybeSingle();
+
+  if (upsertError || !saved) {
+    console.error("Error upserting daily video log in supabase:", upsertError);
+    throw new SaveError(describeDbError(upsertError), upsertError);
   }
 
   return finalLog;
@@ -732,7 +810,8 @@ function resolveCmIds(cmId: string): string[] {
 export async function getDailyCommunityLog(
   date: string,
   projectName = "Casa Luifer",
-  cmId = "lizz"
+  cmId = "lizz",
+  strict = false
 ): Promise<DailyCommunityLog | null> {
   const possibleIds = resolveCmIds(cmId);
 
@@ -766,6 +845,7 @@ export async function getDailyCommunityLog(
       if (error?.message) {
         console.warn("Notice: daily_community_logs fallback to local storage:", error.message);
       }
+      if (strict) throw new SaveError(`No se pudo cargar el día: ${describeDbError(error)}`, error);
       return fallbackLog;
     }
 
@@ -796,6 +876,7 @@ export async function getDailyCommunityLog(
     }
   } catch (err) {
     console.error("Error in getDailyCommunityLog:", err);
+    if (strict) throw err instanceof Error ? err : new SaveError("No se pudo cargar el día.");
   }
 
   return fallbackLog;
@@ -832,9 +913,11 @@ export async function saveDailyCommunityLog(
     }
   }
 
-  if (!supabase) return finalLog;
+  if (!supabase) {
+    throw new SaveError("Supabase no está configurado: el día solo quedó en este navegador.");
+  }
 
-  try {
+  {
     const { data, error } = await supabase
       .from("daily_community_logs")
       .upsert(
@@ -860,35 +943,29 @@ export async function saveDailyCommunityLog(
       .select()
       .maybeSingle();
 
-    if (error) {
+    if (error || !data) {
       console.error("Error saving daily community log to Supabase:", error);
-      return finalLog;
+      throw new SaveError(describeDbError(error), error);
     }
 
-    if (data) {
-      return {
-        id: data.id,
-        date: data.date,
-        cmId: data.cm_id,
-        cmName: data.cm_name,
-        projectName: data.project_name,
-        formatHistoriaOrganica: data.format_historia_organica ?? 0,
-        formatHistoriaProducto: data.format_historia_producto ?? 0,
-        formatHistoriaInteractiva: data.format_historia_interactiva ?? 0,
-        formatFeedOrganico: data.format_feed_organico ?? 0,
-        formatFeedCreativo: data.format_feed_creativo ?? 0,
-        formatVideoTestimonio: data.format_video_testimonio ?? 0,
-        formatCarrusel: data.format_carrusel ?? 0,
-        formatPost: data.format_post ?? 0,
-        formatTiktok: data.format_tiktok ?? 0,
-        updatedAt: data.updated_at,
-      };
-    }
-  } catch (err) {
-    console.error("Error in saveDailyCommunityLog:", err);
+    return {
+      id: data.id,
+      date: data.date,
+      cmId: data.cm_id,
+      cmName: data.cm_name,
+      projectName: data.project_name,
+      formatHistoriaOrganica: data.format_historia_organica ?? 0,
+      formatHistoriaProducto: data.format_historia_producto ?? 0,
+      formatHistoriaInteractiva: data.format_historia_interactiva ?? 0,
+      formatFeedOrganico: data.format_feed_organico ?? 0,
+      formatFeedCreativo: data.format_feed_creativo ?? 0,
+      formatVideoTestimonio: data.format_video_testimonio ?? 0,
+      formatCarrusel: data.format_carrusel ?? 0,
+      formatPost: data.format_post ?? 0,
+      formatTiktok: data.format_tiktok ?? 0,
+      updatedAt: data.updated_at,
+    };
   }
-
-  return finalLog;
 }
 
 export async function getWeeklyCommunityLogs(
@@ -1065,7 +1142,10 @@ export function getCanonicalDesignerId(designerId: string): string {
 
 export async function getDailyDesignLog(
   date: string,
-  designerId = "daniela-s"
+  designerId = "daniela-s",
+  // strict: si Supabase falla, lanza en vez de devolver null (evita que la UI
+  // muestre ceros y luego se guarden encima de datos reales).
+  strict = false
 ): Promise<DailyDesignLog | null> {
   const aliases = resolveDesignerAliases(designerId);
 
@@ -1096,6 +1176,7 @@ export async function getDailyDesignLog(
 
     if (error) {
       console.error("Error fetching daily design log:", error);
+      if (strict) throw new SaveError(`No se pudo cargar el día: ${describeDbError(error)}`, error);
     }
 
     if (data) {
@@ -1129,6 +1210,7 @@ export async function getDailyDesignLog(
     }
   } catch (err) {
     console.error("Error in getDailyDesignLog:", err);
+    if (strict) throw err instanceof Error ? err : new SaveError("No se pudo cargar el día.");
   }
 
   return fallbackLog;
@@ -1178,38 +1260,44 @@ export async function saveDailyDesignLog(
     }
   }
 
-  if (supabase) {
-    try {
-      const { error: upsertError } = await supabase.from("daily_design_logs").upsert(
-        {
-          id: finalId,
-          date: log.date,
-          designer_id: canonicalId,
-          designer_name: log.designerName,
-          format_cl_historias: log.formatClHistorias,
-          format_cl_movimiento: log.formatClMovimiento,
-          format_cl_post: log.formatClPost,
-          format_cl_historia_producto: log.formatClHistoriaProducto,
-          format_cl_historia_interactiva: log.formatClHistoriaInteractiva,
-          format_mt_historias: log.formatMtHistorias,
-          format_mt_carruseles: log.formatMtCarruseles,
-          notes_cl_historias: log.notesClHistorias || "",
-          notes_cl_movimiento: log.notesClMovimiento || "",
-          notes_cl_post: log.notesClPost || "",
-          notes_cl_historia_producto: log.notesClHistoriaProducto || "",
-          notes_cl_historia_interactiva: log.notesClHistoriaInteractiva || "",
-          notes_mt_historias: log.notesMtHistorias || "",
-          notes_mt_carruseles: log.notesMtCarruseles || "",
-          updated_at: now,
-        },
-        { onConflict: "date,designer_id" }
-      );
-      if (upsertError) {
-        console.error("Error upserting daily design log in supabase:", upsertError);
-      }
-    } catch (err) {
-      console.error("Error upserting daily design log in supabase:", err);
-    }
+  if (!supabase) {
+    throw new SaveError("Supabase no está configurado: el día solo quedó en este navegador.");
+  }
+
+  const { data: saved, error: upsertError } = await supabase
+    .from("daily_design_logs")
+    .upsert(
+      {
+        id: finalId,
+        date: log.date,
+        designer_id: canonicalId,
+        designer_name: log.designerName,
+        format_cl_historias: log.formatClHistorias,
+        format_cl_movimiento: log.formatClMovimiento,
+        format_cl_post: log.formatClPost,
+        format_cl_historia_producto: log.formatClHistoriaProducto,
+        format_cl_historia_interactiva: log.formatClHistoriaInteractiva,
+        format_mt_historias: log.formatMtHistorias,
+        format_mt_carruseles: log.formatMtCarruseles,
+        notes_cl_historias: log.notesClHistorias || "",
+        notes_cl_movimiento: log.notesClMovimiento || "",
+        notes_cl_post: log.notesClPost || "",
+        notes_cl_historia_producto: log.notesClHistoriaProducto || "",
+        notes_cl_historia_interactiva: log.notesClHistoriaInteractiva || "",
+        notes_mt_historias: log.notesMtHistorias || "",
+        notes_mt_carruseles: log.notesMtCarruseles || "",
+        updated_at: now,
+      },
+      { onConflict: "date,designer_id" }
+    )
+    .select()
+    .maybeSingle();
+
+  // .select() confirma que la fila realmente quedó escrita (una policy RLS puede
+  // bloquear en silencio y devolver 0 filas sin error).
+  if (upsertError || !saved) {
+    console.error("Error upserting daily design log in supabase:", upsertError);
+    throw new SaveError(describeDbError(upsertError), upsertError);
   }
 
   return finalLog;
@@ -1463,3 +1551,478 @@ export async function getWeeklyDesignLogs(
 }
 
 
+
+// ==========================================
+// SINCRONIZACIÓN DE BORRADORES LOCALES PENDIENTES
+// ==========================================
+// Antes de que el guardado fuera estricto, muchos "Guardar día" solo quedaron en el
+// localStorage del navegador. Esta rutina los sube a Supabase, con una regla segura:
+// solo se sube un borrador si el servidor NO tiene esa fila, o si el borrador es MÁS
+// NUEVO (updatedAt) que la fila del servidor. Nunca pisa datos más recientes.
+
+export type SyncSummary = {
+  synced: number;
+  skipped: number;
+  failed: number;
+  /** Cuántos de los registros recuperados son de la semana actual (lun-vie) */
+  syncedThisWeek: number;
+  /** Proyectos que solo existían en este navegador y se subieron a la base */
+  projectsSynced: number;
+  errors: string[];
+};
+
+type LocalLogKind = "design" | "video" | "community";
+
+function isNewer(localIso?: string, serverIso?: string | null): boolean {
+  if (!serverIso) return true;
+  if (!localIso) return false;
+  return new Date(localIso).getTime() > new Date(serverIso).getTime();
+}
+
+function hasContent(log: Record<string, unknown>): boolean {
+  return Object.entries(log).some(
+    ([k, v]) =>
+      (k.startsWith("format") && typeof v === "number" && v > 0) ||
+      (k.startsWith("notes") && typeof v === "string" && v.trim() !== "")
+  );
+}
+
+export async function syncPendingLocalLogs(): Promise<SyncSummary> {
+  const summary: SyncSummary = { synced: 0, skipped: 0, failed: 0, syncedThisWeek: 0, projectsSynced: 0, errors: [] };
+  const week = currentWeekBogota();
+  if (!supabase || typeof window === "undefined") return summary;
+  const sb = supabase;
+
+  // 1) Reunir borradores locales, deduplicados por su clave única en el servidor
+  const found = new Map<string, { kind: LocalLogKind; log: any }>();
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (!key) continue;
+    let kind: LocalLogKind | null = null;
+    if (key.startsWith("cart_designlog_") && key !== "cart_designlog_index") kind = "design";
+    else if (key.startsWith("cart_videolog_") && key !== "cart_videolog_index") kind = "video";
+    else if (key.startsWith("daily_community_log_") && !key.startsWith("daily_community_logs_index_")) kind = "community";
+    if (!kind) continue;
+
+    try {
+      const log = JSON.parse(localStorage.getItem(key) || "null");
+      if (!log || typeof log !== "object" || Array.isArray(log) || !log.date) continue;
+      const dedupe =
+        kind === "design"
+          ? `d|${log.date}|${getCanonicalDesignerId(log.designerId)}`
+          : kind === "video"
+          ? `v|${log.date}|${log.creatorId}|${log.projectName}`
+          : `c|${log.date}|${log.cmId}|${log.projectName}`;
+      const prev = found.get(dedupe);
+      if (!prev || isNewer(log.updatedAt, prev.log.updatedAt)) found.set(dedupe, { kind, log });
+    } catch {
+      // borrador corrupto: se ignora
+    }
+  }
+
+  // 2) Comparar con el servidor y subir solo lo que corresponda
+  for (const { kind, log } of found.values()) {
+    try {
+      let serverUpdatedAt: string | null = null;
+      let queryError: unknown = null;
+
+      if (kind === "design") {
+        const { data, error } = await sb
+          .from("daily_design_logs").select("updated_at")
+          .eq("date", log.date).in("designer_id", resolveDesignerAliases(log.designerId)).limit(1);
+        queryError = error; serverUpdatedAt = data?.[0]?.updated_at ?? null;
+      } else if (kind === "video") {
+        const { data, error } = await sb
+          .from("daily_video_logs").select("updated_at")
+          .eq("date", log.date).eq("creator_id", log.creatorId).eq("project_name", log.projectName).limit(1);
+        queryError = error; serverUpdatedAt = data?.[0]?.updated_at ?? null;
+      } else {
+        const { data, error } = await sb
+          .from("daily_community_logs").select("updated_at")
+          .eq("date", log.date).eq("cm_id", log.cmId).eq("project_name", log.projectName).limit(1);
+        queryError = error; serverUpdatedAt = data?.[0]?.updated_at ?? null;
+      }
+
+      // Si no se puede verificar el servidor, no se arriesga a pisar nada
+      if (queryError) {
+        summary.failed++;
+        summary.errors.push(describeDbError(queryError as { message?: string; code?: string }));
+        continue;
+      }
+
+      // Un borrador vacío sin fila en servidor no aporta nada
+      const needsUpload = isNewer(log.updatedAt, serverUpdatedAt) && (serverUpdatedAt !== null || hasContent(log));
+      if (!needsUpload) { summary.skipped++; continue; }
+
+      if (kind === "design") await saveDailyDesignLog(log);
+      else if (kind === "video") await saveDailyVideoLog(log);
+      else await saveDailyCommunityLog(log);
+      summary.synced++;
+      if (log.date >= week.monday && log.date <= week.friday) summary.syncedThisWeek++;
+    } catch (err) {
+      console.error("syncPendingLocalLogs: no se pudo subir un borrador:", err);
+      summary.failed++;
+      summary.errors.push(err instanceof Error ? err.message : "Error desconocido");
+    }
+  }
+
+  // Proyectos creados antes de que existiera la tabla: viven solo en localStorage
+  try {
+    const cached = localStorage.getItem("cart_projects");
+    if (cached) {
+      const local: Project[] = JSON.parse(cached);
+      const defaultIds = new Set(DEFAULT_PROJECTS.map((p) => p.id));
+      const custom = local.filter((p) => !defaultIds.has(p.id));
+      if (custom.length > 0) {
+        const { data: remote, error: remoteError } = await sb.from("projects").select("id");
+        if (!remoteError) {
+          const remoteIds = new Set((remote ?? []).map((r: { id: string }) => r.id));
+          for (const p of custom.filter((c) => !remoteIds.has(c.id))) {
+            const { error } = await sb.from("projects").insert({
+              id: p.id, name: p.name, description: p.description, color: p.color, emoji: p.emoji,
+            });
+            if (error) { summary.failed++; summary.errors.push(describeDbError(error)); }
+            else summary.projectsSynced++;
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.error("syncPendingLocalLogs: proyectos locales:", err);
+  }
+
+  if (summary.synced > 0) window.dispatchEvent(new Event("daily_log_updated"));
+  return summary;
+}
+
+/**
+ * Respaldo de emergencia: todo lo que este navegador tiene guardado localmente
+ * (borradores de registros diarios y proyectos), como texto JSON descargable.
+ */
+export function exportLocalDrafts(): string {
+  const out: Record<string, unknown> = {};
+  if (typeof window === "undefined") return "{}";
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (!key) continue;
+    if (
+      key.startsWith("cart_designlog_") ||
+      key.startsWith("cart_videolog_") ||
+      key.startsWith("daily_community_log_") ||
+      key === "cart_projects"
+    ) {
+      try { out[key] = JSON.parse(localStorage.getItem(key) || "null"); } catch { out[key] = localStorage.getItem(key); }
+    }
+  }
+  return JSON.stringify({ exportedAt: new Date().toISOString(), data: out }, null, 2);
+}
+
+// ==========================================
+// EVIDENCIA (CAPTURAS) — requisito 4.4
+// ==========================================
+// Tabla: daily_evidence (ver sql/2026-12-02_daily_evidence.sql). La regla "mismo día"
+// se valida aquí (cliente) y de forma definitiva en un trigger de la base de datos.
+
+export type EvidenceItem = {
+  id: string;
+  date: string;
+  ownerId: string;
+  projectName: string;
+  formatKey: string;
+  url: string;
+  createdAt: string;
+};
+
+function mapEvidence(d: any): EvidenceItem {
+  return {
+    id: d.id,
+    date: typeof d.date === "string" ? d.date.slice(0, 10) : d.date,
+    ownerId: d.owner_id,
+    projectName: d.project_name ?? "",
+    formatKey: d.format_key,
+    url: d.url,
+    createdAt: d.created_at,
+  };
+}
+
+export async function getEvidence(
+  dates: string[],
+  ownerId: string,
+  projectName?: string
+): Promise<EvidenceItem[]> {
+  if (!supabase || dates.length === 0) return [];
+  let q = supabase
+    .from("daily_evidence")
+    .select("*")
+    .in("date", dates)
+    .eq("owner_id", ownerId)
+    .order("created_at", { ascending: true });
+  if (projectName) q = q.eq("project_name", projectName);
+  const { data, error } = await q;
+  if (error) {
+    console.error("Error fetching evidence:", error);
+    throw new SaveError(`No se pudo cargar la evidencia: ${describeDbError(error)}`, error);
+  }
+  return (data ?? []).map(mapEvidence);
+}
+
+export async function addEvidence(
+  file: File,
+  p: { date: string; ownerId: string; projectName: string; formatKey: string; role?: string }
+): Promise<EvidenceItem> {
+  if (!supabase) throw new SaveError("Supabase no está configurado.");
+  if (!isEditableDay(p.date)) throw new SaveError(CLOSED_DAY_MESSAGE);
+  const fileError = validateEvidenceFile(file);
+  if (fileError) throw new SaveError(fileError);
+
+  const tag = `${p.projectName.replace(/\s+/g, "")}_${p.formatKey}_${Math.random().toString(36).slice(2, 7)}`;
+  const url = await uploadDesignCapture(file, p.ownerId, p.date, tag);
+  if (!url) throw new SaveError("No se pudo subir la imagen al almacenamiento. Intenta de nuevo.");
+
+  const { data, error } = await supabase
+    .from("daily_evidence")
+    .insert({
+      date: p.date,
+      role: p.role ?? "community_manager",
+      owner_id: p.ownerId,
+      project_name: p.projectName,
+      format_key: p.formatKey,
+      url,
+    })
+    .select()
+    .single();
+  if (error || !data) {
+    console.error("Error saving evidence row:", error);
+    throw new SaveError(describeDbError(error), error);
+  }
+  return mapEvidence(data);
+}
+
+export async function deleteEvidence(item: EvidenceItem): Promise<void> {
+  if (!supabase) throw new SaveError("Supabase no está configurado.");
+  if (!isEditableDay(item.date)) throw new SaveError(CLOSED_DAY_MESSAGE);
+  const { data, error } = await supabase.from("daily_evidence").delete().eq("id", item.id).select();
+  if (error || !data || data.length === 0) {
+    throw new SaveError(describeDbError(error), error);
+  }
+}
+
+// ==========================================
+// CONTENIDO ADICIONAL (EXTRAORDINARIO)
+// ==========================================
+// Tabla: extra_content_logs (ver sql/2026-12-02_extra_content.sql). Las reglas de auditoría
+// (inmutabilidad, historial de estados, sin borrado, ventana lun-vie) las aplica un trigger.
+
+export type ExtraContentItem = {
+  id: string;
+  date: string;
+  role: ExtraRole;
+  ownerId: string;
+  ownerName: string;
+  projectName: string;
+  formatKey: string;
+  formatLabel: string;
+  quantity: number;
+  description: string;
+  evidenceUrls: string[];
+  status: ExtraStatus;
+  cancelledBy: string | null;
+  cancelledAt: string | null;
+  statusHistory: { status: ExtraStatus; by: string; at: string }[];
+  createdAt: string;
+};
+
+function mapExtra(d: any): ExtraContentItem {
+  return {
+    id: d.id,
+    date: typeof d.date === "string" ? d.date.slice(0, 10) : d.date,
+    role: d.role,
+    ownerId: d.owner_id,
+    ownerName: d.owner_name,
+    projectName: d.project_name,
+    formatKey: d.format_key,
+    formatLabel: d.format_label,
+    quantity: d.quantity,
+    description: d.description,
+    evidenceUrls: d.evidence_urls ?? [],
+    // Tolera estados del esquema anterior: solo "anulado"/"rechazado" cuentan como anulados
+    status: d.status === "anulado" || d.status === "rechazado" ? "anulado" : "registrado",
+    cancelledBy: d.cancelled_by ?? d.reviewed_by ?? null,
+    cancelledAt: d.cancelled_at ?? d.reviewed_at ?? null,
+    statusHistory: Array.isArray(d.status_history) ? d.status_history : [],
+    createdAt: d.created_at,
+  };
+}
+
+export async function getExtraContent(opts: { dates: string[]; ownerId?: string }): Promise<ExtraContentItem[]> {
+  if (!supabase) throw new SaveError("Supabase no está configurado.");
+  if (opts.dates.length === 0) return [];
+  let q = supabase
+    .from("extra_content_logs")
+    .select("*")
+    .in("date", opts.dates)
+    .order("date", { ascending: true })
+    .order("created_at", { ascending: true });
+  if (opts.ownerId) q = q.eq("owner_id", opts.ownerId);
+  const { data, error } = await q;
+  if (error) {
+    console.error("Error fetching extra content:", error);
+    throw new SaveError(`No se pudo cargar el contenido adicional: ${describeDbError(error)}`, error);
+  }
+  return (data ?? []).map(mapExtra);
+}
+
+export async function addExtraContent(input: {
+  date: string;
+  role: ExtraRole;
+  ownerId: string;
+  ownerName: string;
+  projectName: string;
+  formatKey: string;
+  formatLabel: string;
+  quantity: number;
+  description: string;
+  files: File[];
+}): Promise<ExtraContentItem> {
+  if (!supabase) throw new SaveError("Supabase no está configurado.");
+  if (!isEditableDay(input.date)) throw new SaveError(CLOSED_DAY_MESSAGE);
+  if (input.files.length === 0) throw new SaveError("Adjunta al menos una imagen de evidencia.");
+  if (input.description.trim().length < MIN_DESCRIPTION)
+    throw new SaveError(`Describe el motivo y quién lo solicitó (mínimo ${MIN_DESCRIPTION} caracteres).`);
+  if (!Number.isInteger(input.quantity) || input.quantity < 1 || input.quantity > MAX_QUANTITY)
+    throw new SaveError(`La cantidad debe estar entre 1 y ${MAX_QUANTITY}.`);
+  for (const f of input.files) {
+    const fileError = validateEvidenceFile(f);
+    if (fileError) throw new SaveError(fileError);
+  }
+
+  // 1) Subir las imágenes; si alguna falla NO se crea el registro (evita registros sin evidencia)
+  const urls: string[] = [];
+  for (const f of input.files) {
+    const tag = `extra_${input.projectName.replace(/\s+/g, "")}_${input.formatKey}_${Math.random().toString(36).slice(2, 7)}`;
+    const url = await uploadDesignCapture(f, input.ownerId, input.date, tag);
+    if (!url) throw new SaveError("No se pudo subir una de las imágenes. Intenta de nuevo; no se creó el registro.");
+    urls.push(url);
+  }
+
+  // 2) Insertar (el trigger valida ventana de fechas, evidencia y motivo, y sella el historial)
+  const { data, error } = await supabase
+    .from("extra_content_logs")
+    .insert({
+      date: input.date,
+      role: input.role,
+      owner_id: input.ownerId,
+      owner_name: input.ownerName,
+      project_name: input.projectName,
+      format_key: input.formatKey,
+      format_label: input.formatLabel,
+      quantity: input.quantity,
+      description: input.description.trim(),
+      evidence_urls: urls,
+    })
+    .select()
+    .single();
+  if (error || !data) {
+    console.error("Error saving extra content:", error);
+    throw new SaveError(describeDbError(error), error);
+  }
+  return mapExtra(data);
+}
+
+/** Elimina de verdad (DELETE) un registro de contenido adicional. Verifica que la fila realmente se borró. */
+export async function deleteExtraContent(id: string): Promise<void> {
+  if (!supabase) throw new SaveError("Supabase no está configurado.");
+  const { data, error } = await supabase.from("extra_content_logs").delete().eq("id", id).select("id");
+  if (error) {
+    console.error("Error deleting extra content:", error.message, error.code, error.details, error.hint);
+    throw new SaveError(describeDbError(error), error);
+  }
+  if (!data || data.length === 0) {
+    throw new SaveError("El registro no se eliminó (ya no existe o no tienes permiso). Actualiza e intenta de nuevo.");
+  }
+}
+
+// ==========================================
+// CHECK "SUBIDO A REDES" (Lizz) — tabla social_publish_checks
+// ==========================================
+export type PublishCheck = {
+  itemKey: string;
+  itemType: "plan" | "extra";
+  date: string;
+  brand: string;
+  ownerId: string;
+  ownerName: string;
+  formatLabel: string;
+  published: boolean;
+  checkedBy: string | null;
+  checkedAt: string;
+};
+
+export const planItemKey = (date: string, designerId: string, formatKey: string) => `plan|${date}|${designerId}|${formatKey}`;
+export const extraItemKey = (id: string) => `extra|${id}`;
+
+/** Checks de las fechas dadas, indexados por item_key. Lanza si la base falla (para no mostrar "sin subir" por error). */
+export async function getPublishChecks(dates: string[]): Promise<Record<string, PublishCheck>> {
+  if (!supabase) throw new SaveError("Supabase no está configurado.");
+  const out: Record<string, PublishCheck> = {};
+  if (dates.length === 0) return out;
+  const { data, error } = await supabase.from("social_publish_checks").select("*").in("date", dates);
+  if (error) {
+    console.error("Error fetching publish checks:", error.message, error.code);
+    throw new SaveError(`No se pudo cargar el estado de publicación: ${describeDbError(error)}`, error);
+  }
+  for (const d of data ?? []) {
+    out[d.item_key] = {
+      itemKey: d.item_key,
+      itemType: d.item_type,
+      date: d.date,
+      brand: d.brand,
+      ownerId: d.owner_id,
+      ownerName: d.owner_name,
+      formatLabel: d.format_label ?? "",
+      published: !!d.published,
+      checkedBy: d.checked_by ?? null,
+      checkedAt: d.checked_at,
+    };
+  }
+  return out;
+}
+
+export async function setPublishCheck(input: Omit<PublishCheck, "checkedAt">): Promise<PublishCheck> {
+  if (!supabase) throw new SaveError("Supabase no está configurado.");
+  const { data, error } = await supabase
+    .from("social_publish_checks")
+    .upsert(
+      {
+        item_key: input.itemKey,
+        item_type: input.itemType,
+        date: input.date,
+        brand: input.brand,
+        owner_id: input.ownerId,
+        owner_name: input.ownerName,
+        format_label: input.formatLabel,
+        published: input.published,
+        checked_by: input.checkedBy,
+        checked_at: new Date().toISOString(),
+      },
+      { onConflict: "item_key" }
+    )
+    .select()
+    .maybeSingle();
+  if (error || !data) {
+    console.error("Error saving publish check:", error?.message, error?.code);
+    throw new SaveError(describeDbError(error), error);
+  }
+  return {
+    itemKey: data.item_key,
+    itemType: data.item_type,
+    date: data.date,
+    brand: data.brand,
+    ownerId: data.owner_id,
+    ownerName: data.owner_name,
+    formatLabel: data.format_label ?? "",
+    published: !!data.published,
+    checkedBy: data.checked_by ?? null,
+    checkedAt: data.checked_at,
+  };
+}

@@ -54,8 +54,8 @@ export function ProjectsView({ onSelectProject }: ProjectsViewProps) {
     if (!projectToDelete) return;
     setIsDeleting(true);
     try {
+      await deleteProjectFromDb(projectToDelete.id); // lanza si la base falla (y avisa con un toast)
       setProjects((prev) => prev.filter((p) => p.id !== projectToDelete.id));
-      await deleteProjectFromDb(projectToDelete.id);
       setProjectToDelete(null);
     } catch (err) {
       console.error("Error deleting project:", err);

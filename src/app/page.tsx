@@ -23,6 +23,7 @@ import { DesignerDailyView } from "@/components/views/designer-daily-view";
 import { DirectorView } from "@/components/views/director-view";
 import { AdminCommunityCalendarView } from "@/components/views/admin-community-calendar-view";
 import { getPeople, getProjects } from "@/lib/supabase";
+import { DbStatus } from "@/components/db-status";
 import { supabase } from "@/lib/supabase";
 import { getCurrentProfile, signOut } from "@/lib/auth";
 import type { Person, Profile, Project } from "@/lib/types";
@@ -340,6 +341,9 @@ export default function Home() {
 
         {/* Panel lateral deslizable para el grafo */}
         <PersonSidePanel />
+
+        {/* Errores de la base de datos + sincronización de borradores locales */}
+        <DbStatus />
       </div>
     </PersonPanelProvider>
   );
