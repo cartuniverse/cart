@@ -17,6 +17,10 @@ import {
   Moon,
   Activity,
   Crown,
+  CalendarClock,
+  CalendarDays,
+  CalendarPlus,
+  History,
 } from "lucide-react";
 
 // Icono SVG oficial de Instagram
@@ -42,6 +46,7 @@ import { useTheme } from "@/lib/use-theme";
 import { CartLogo } from "@/components/cart-logo";
 import { Flame, Palette } from "lucide-react";
 import { getDailyCommunityLog, getDailyDesignLog, getDailyVideoLog } from "@/lib/supabase";
+import { countPending } from "@/lib/novedades-db";
 import type { Profile } from "@/lib/types";
 
 const NAV = [
@@ -67,6 +72,56 @@ const ROLE_LABELS: Record<string, string> = {
   community_manager: "Community Manager",
   creador_audiovisual: "Creador Audiovisual AI",
 };
+
+/** Calendario de equipo y planificación preventiva en modo consulta (audiovisual y dirección). */
+function PlanningReadNav({ activeNav, onSelectNav }: { activeNav: string; onSelectNav?: (id: string) => void }) {
+  const items = [
+    { id: "plan_preventiva", icon: CalendarClock, label: "Planificación preventiva" },
+    { id: "calendario_equipo", icon: CalendarDays, label: "Calendario de equipo" },
+  ];
+  return (
+    <div className="flex flex-col gap-1 mt-5">
+      <div className="text-[10px] font-bold text-text-tertiary tracking-widest mb-2">PLANIFICACIÓN</div>
+      {items.map(({ id, icon: Icon, label }) => (
+        <button
+          key={id}
+          onClick={() => onSelectNav?.(id)}
+          className={`h-10 rounded-[10px] flex items-center gap-3 px-3 text-left transition cursor-pointer ${
+            activeNav === id ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold shadow-xs" : "text-text-secondary font-medium hover:bg-surface-2"
+          }`}
+        >
+          <Icon className="w-[18px] h-[18px] text-emerald-500" />
+          <span className="text-[13px] flex-1">{label}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Sección "Mis novedades" para los integrantes que reportan (diseñadores y community manager). */
+function NovedadesNav({ activeNav, onSelectNav }: { activeNav: string; onSelectNav?: (id: string) => void }) {
+  const items = [
+    { id: "novedad_nueva", icon: CalendarPlus, label: "Reportar novedad" },
+    { id: "novedad_historial", icon: History, label: "Mi historial" },
+  ];
+  return (
+    <div className="flex flex-col gap-1 mt-5">
+      <div className="text-[10px] font-bold text-text-tertiary tracking-widest mb-2">MIS NOVEDADES</div>
+      {items.map(({ id, icon: Icon, label }) => (
+        <button
+          key={id}
+          onClick={() => onSelectNav?.(id)}
+          className={`h-10 rounded-[10px] flex items-center gap-3 px-3 text-left transition cursor-pointer ${
+            activeNav === id ? "bg-violet-500/15 text-violet-700 dark:text-violet-300 font-bold shadow-xs" : "text-text-secondary font-medium hover:bg-surface-2"
+          }`}
+        >
+          <Icon className="w-[18px] h-[18px] text-violet-500" />
+          <span className="text-[13px] flex-1">{label}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
 
 interface SidebarProps {
   activeNav?: string;
@@ -173,6 +228,21 @@ export function Sidebar({
     };
   }, [isCommunity, isAudiovisual, isDesigner, activeProjectName, activeNav, profile?.id]);
 
+  // Novedades pendientes de revisión (solo administrador)
+  const isAdminView = !isAudiovisual && !isCommunity && !isDesigner && !isDirector;
+  const [pendingNovedades, setPendingNovedades] = useState(0);
+  useEffect(() => {
+    if (!isAdminView) return;
+    let active = true;
+    const load = () => countPending().then((n) => active && setPendingNovedades(n));
+    load();
+    window.addEventListener("novedades_updated", load);
+    return () => {
+      active = false;
+      window.removeEventListener("novedades_updated", load);
+    };
+  }, [isAdminView, activeNav]);
+
   // Metas diarias sugeridas para cada marca
   const cmDailyTarget = activeProjectName === "Montana" ? 8 : 11;
 
@@ -274,6 +344,8 @@ export function Sidebar({
               {cmTodayCount}/{cmDailyTarget}
             </span>
           </button>
+
+          <NovedadesNav activeNav={activeNav} onSelectNav={onSelectNav} />
         </div>
       ) : isDesigner ? (
         <div className="flex flex-col gap-1 flex-1">
@@ -298,6 +370,8 @@ export function Sidebar({
               {designerTodayCount}/6
             </span>
           </button>
+
+          <NovedadesNav activeNav={activeNav} onSelectNav={onSelectNav} />
         </div>
       ) : isAudiovisual ? (
         <div className="flex flex-col gap-1 flex-1">
@@ -335,6 +409,8 @@ export function Sidebar({
               {avTodayCount}/3
             </span>
           </button>
+
+          <PlanningReadNav activeNav={activeNav} onSelectNav={onSelectNav} />
         </div>
       ) : isDirector ? (
         /* Navegación del Director de Área (David) simplificada */
@@ -354,6 +430,8 @@ export function Sidebar({
             <Activity className="w-[18px] h-[18px] text-indigo-500" />
             <span className="text-[13px] flex-1">Seguimiento</span>
           </button>
+
+          <PlanningReadNav activeNav={activeNav} onSelectNav={onSelectNav} />
         </div>
       ) : (
         /* Navegación estándar de Administrador */
@@ -376,6 +454,35 @@ export function Sidebar({
                 >
                   <Icon className="w-[17px] h-[17px]" />
                   <span className="text-[12.5px] flex-1">{label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* PLANIFICACIÓN: gestor de novedades del equipo */}
+          <div className="flex flex-col gap-1">
+            <div className="text-[10px] font-bold text-text-tertiary tracking-widest mb-1">PLANIFICACIÓN</div>
+            {[
+              { id: "plan_preventiva", icon: CalendarClock, label: "Planificación preventiva" },
+              { id: "calendario_equipo", icon: CalendarDays, label: "Calendario de equipo" },
+            ].map(({ id, icon: Icon, label }) => {
+              const isActive = activeNav === id;
+              return (
+                <button
+                  key={id}
+                  onClick={() => onSelectNav?.(id)}
+                  className={`h-9 rounded-[10px] flex items-center gap-3 px-3 text-left transition cursor-pointer ${isActive
+                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold shadow-xs"
+                    : "text-text-secondary font-medium hover:bg-surface-2"
+                    }`}
+                >
+                  <Icon className="w-[17px] h-[17px] text-emerald-500" />
+                  <span className="text-[12.5px] flex-1">{label}</span>
+                  {id === "plan_preventiva" && pendingNovedades > 0 && (
+                    <span className="min-w-5 h-5 px-1.5 rounded-full bg-amber-500 text-white text-[10px] font-bold flex items-center justify-center" title="Novedades pendientes de revisión">
+                      {pendingNovedades}
+                    </span>
+                  )}
                 </button>
               );
             })}

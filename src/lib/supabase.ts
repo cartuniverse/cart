@@ -60,7 +60,7 @@ export function notifyDbError(action: string, error?: unknown) {
   }
 }
 
-function describeDbError(
+export function describeDbError(
   error: { message?: string; code?: string; hint?: string | null } | null | undefined
 ): string {
   if (!error) return "El servidor no confirmó el guardado (0 filas afectadas; revisa las policies RLS).";

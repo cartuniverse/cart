@@ -22,6 +22,10 @@ import { CommunityDashboardView } from "@/components/views/community-dashboard-v
 import { DesignerDailyView } from "@/components/views/designer-daily-view";
 import { DirectorView } from "@/components/views/director-view";
 import { AdminCommunityCalendarView } from "@/components/views/admin-community-calendar-view";
+import { AdminPlanningView } from "@/components/views/admin-planning-view";
+import { AdminTeamCalendarView } from "@/components/views/admin-team-calendar-view";
+import { NovedadReportView } from "@/components/views/novedad-report-view";
+import { NovedadHistoryView } from "@/components/views/novedad-history-view";
 import { getPeople, getProjects } from "@/lib/supabase";
 import { DbStatus } from "@/components/db-status";
 import { supabase } from "@/lib/supabase";
@@ -56,6 +60,8 @@ export default function Home() {
       : "admin";
 
   const [activeProjectName, setActiveProjectName] = useState<string>("Casa Luifer");
+  // Borrador de novedad que se está retomando desde "Mi historial"
+  const [novedadDraftId, setNovedadDraftId] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -190,7 +196,23 @@ export default function Home() {
           >
           {/* Si estamos en la vista de Community Manager */}
           {currentRoleView === "community" ? (
-            activeNav === "dashboard" ? (
+            activeNav === "novedad_nueva" ? (
+              <NovedadReportView
+                profile={profile}
+                draftId={novedadDraftId}
+                onDraftConsumed={() => setNovedadDraftId(null)}
+                onGoHistory={() => setActiveNav("novedad_historial")}
+              />
+            ) : activeNav === "novedad_historial" ? (
+              <NovedadHistoryView
+                profile={profile}
+                onNew={() => setActiveNav("novedad_nueva")}
+                onEditDraft={(id) => {
+                  setNovedadDraftId(id);
+                  setActiveNav("novedad_nueva");
+                }}
+              />
+            ) : activeNav === "dashboard" ? (
               <CommunityDashboardView
                 cmName={profile.name ? profile.name.split(" ")[0] : "Lizz"}
                 onGoToDailyView={() => setActiveNav("diario_hoy")}
@@ -201,6 +223,10 @@ export default function Home() {
                 onProjectChange={(proj) => setActiveProjectName(proj)}
               />
             )
+          ) : (currentRoleView === "audiovisual" || currentRoleView === "director") && activeNav === "plan_preventiva" ? (
+            <AdminPlanningView profile={profile} />
+          ) : (currentRoleView === "audiovisual" || currentRoleView === "director") && activeNav === "calendario_equipo" ? (
+            <AdminTeamCalendarView profile={profile} />
           ) : currentRoleView === "audiovisual" ? (
             activeNav === "dashboard" ? (
               <AudiovisualDashboardView
@@ -211,6 +237,22 @@ export default function Home() {
             ) : (
               <AudiovisualDailyView currentProjectName={activeProjectName} />
             )
+          ) : currentRoleView === "designer" && activeNav === "novedad_nueva" ? (
+            <NovedadReportView
+              profile={profile}
+              draftId={novedadDraftId}
+              onDraftConsumed={() => setNovedadDraftId(null)}
+              onGoHistory={() => setActiveNav("novedad_historial")}
+            />
+          ) : currentRoleView === "designer" && activeNav === "novedad_historial" ? (
+            <NovedadHistoryView
+              profile={profile}
+              onNew={() => setActiveNav("novedad_nueva")}
+              onEditDraft={(id) => {
+                setNovedadDraftId(id);
+                setActiveNav("novedad_nueva");
+              }}
+            />
           ) : currentRoleView === "designer" ? (
             <DesignerDailyView
               designerName={profile.name || "Diseñador"}
@@ -246,6 +288,12 @@ export default function Home() {
                 onPersonCreated={handlePersonCreated}
               />
             </div>
+          ) : activeNav === "plan_preventiva" ? (
+            /* Admin: planificación preventiva de eventualidades del equipo */
+            <AdminPlanningView profile={profile} />
+          ) : activeNav === "calendario_equipo" ? (
+            /* Admin: calendario del equipo (vacaciones, permisos, incapacidades) */
+            <AdminTeamCalendarView profile={profile} />
           ) : activeNav === "admin_dashboard_lizz" ? (
             /* Dashboard de la Community Manager para Administrador */
             <CommunityDashboardView
