@@ -64,3 +64,16 @@ export function missingEvidenceKeys<K extends string>(
 
 export const CLOSED_DAY_MESSAGE =
   "Solo se puede registrar y adjuntar evidencia de los días de la semana actual (lunes a viernes, hasta hoy). Semanas anteriores y días futuros son de solo lectura.";
+
+// ---------------------------------------------------------------------------
+// Diseñador AI (Miguel / Samuel): puede registrar y adjuntar evidencia de HOY y de
+// CUALQUIER día o semana anterior (carga retroactiva). Lo único prohibido es el futuro.
+// ---------------------------------------------------------------------------
+
+export const FUTURE_DAY_MESSAGE =
+  "No se puede registrar ni adjuntar evidencia en fechas futuras. Solo puedes cargar contenido de hoy o de días anteriores.";
+
+/** Editable para el diseñador = hoy o cualquier día pasado (nunca futuro), zona Bogotá. */
+export function isDesignerEditableDay(iso: string): boolean {
+  return iso <= todayIsoBogota();
+}

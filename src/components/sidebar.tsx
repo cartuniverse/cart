@@ -39,6 +39,7 @@ function InstagramIcon({ className = "w-5 h-5" }: { className?: string }) {
 }
 import { useEffect, useState } from "react";
 import { useTheme } from "@/lib/use-theme";
+import { CartLogo } from "@/components/cart-logo";
 import { Flame, Palette } from "lucide-react";
 import { getDailyCommunityLog, getDailyDesignLog, getDailyVideoLog } from "@/lib/supabase";
 import type { Profile } from "@/lib/types";
@@ -209,15 +210,10 @@ export function Sidebar({
     <aside className="w-[260px] shrink-0 h-full bg-surface border-r border-[var(--border)] flex flex-col px-5 py-6 gap-6">
       {/* Brand Header */}
       <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-full overflow-hidden flex items-center justify-center bg-black border border-border shadow-xs">
-            <img src="/cart-logo.png" alt="Cart Logo" className="w-full h-full object-cover" />
-          </div>
-          <div className="leading-tight">
-            <div className="text-[15px] font-bold text-text-primary">Cart</div>
-            <div className="text-[11px] font-medium text-text-tertiary">
-              {isAudiovisual || isCommunity ? "Mi diario" : isDirector ? "Seguimiento" : "Mi equipo"}
-            </div>
+        <div className="flex flex-col gap-0.5">
+          <CartLogo className="h-9 w-[104px]" alt="Cart" />
+          <div className="text-[11px] font-medium text-text-tertiary pl-0.5">
+            {isAudiovisual || isCommunity ? "Mi diario" : isDirector ? "Seguimiento" : "Mi equipo"}
           </div>
         </div>
 

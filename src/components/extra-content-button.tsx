@@ -12,10 +12,11 @@ import {
   ROLE_LABEL,
   currentWeekDays,
   formatDayLabel,
+  recentDays,
   registrableDays,
   type ExtraRole,
 } from "@/lib/extra-content";
-import { validateEvidenceFile } from "@/lib/evidence";
+import { todayIsoBogota, validateEvidenceFile } from "@/lib/evidence";
 
 type Props = {
   role: ExtraRole;
@@ -34,7 +35,8 @@ export function ExtraContentButton({ role, ownerId, ownerName }: Props) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
 
-  const weekDays = useMemo(() => currentWeekDays(), []);
+  // El diseñador puede cargar días anteriores: su historial abarca los últimos 60 días.
+  const weekDays = useMemo(() => (role === "disenador_ai" ? recentDays(60) : currentWeekDays()), [role]);
 
   const load = useCallback(async () => {
     try {
@@ -111,7 +113,7 @@ export function ExtraContentButton({ role, ownerId, ownerName }: Props) {
                 {(
                   [
                     ["nuevo", "Nuevo registro"],
-                    ["historial", `Mi historial de la semana (${items.length})`],
+                    ["historial", role === "disenador_ai" ? `Mi historial reciente (${items.length})` : `Mi historial de la semana (${items.length})`],
                   ] as const
                 ).map(([id, label]) => (
                   <button
@@ -170,10 +172,12 @@ function NewExtraForm({
   ownerName,
   onCreated,
 }: Props & { onCreated: () => void | Promise<void> }) {
+  const isDesigner = role === "disenador_ai";
+  const today = useMemo(() => todayIsoBogota(), []);
   const days = useMemo(() => registrableDays(), []);
   const formats = EXTRA_FORMATS[role];
 
-  const [date, setDate] = useState(days[days.length - 1] ?? "");
+  const [date, setDate] = useState(isDesigner ? today : days[days.length - 1] ?? "");
   const [project, setProject] = useState<string>(EXTRA_PROJECTS[0]);
   const [formatKey, setFormatKey] = useState(formats[0].key);
   const [quantity, setQuantity] = useState(1);
@@ -214,6 +218,7 @@ function NewExtraForm({
   const submit = async () => {
     setError(null);
     if (!date) return setError("No hay días disponibles para registrar en esta semana.");
+    if (isDesigner && date > today) return setError("No se puede registrar contenido en una fecha futura.");
     if (!descOk) return setError(`Describe el motivo y quién solicitó el contenido (mínimo ${MIN_DESCRIPTION} caracteres).`);
     if (files.length === 0) return setError("Adjunta al menos una imagen de la pieza: es obligatoria.");
     setSaving(true);
@@ -262,14 +267,29 @@ function NewExtraForm({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
           <label className={label}>Día de producción</label>
-          <select value={date} onChange={(e) => setDate(e.target.value)} className={field}>
-            {days.map((d) => (
-              <option key={d} value={d}>
-                {formatDayLabel(d)}
-              </option>
-            ))}
-          </select>
-          <p className="text-[10.5px] text-text-tertiary mt-1">Solo lunes a viernes de la semana actual, hasta hoy.</p>
+          {isDesigner ? (
+            <>
+              <input
+                type="date"
+                value={date}
+                max={today}
+                onChange={(e) => setDate(e.target.value)}
+                className={field}
+              />
+              <p className="text-[10.5px] text-text-tertiary mt-1">Puedes elegir hoy o cualquier día anterior. No se permiten fechas futuras.</p>
+            </>
+          ) : (
+            <>
+              <select value={date} onChange={(e) => setDate(e.target.value)} className={field}>
+                {days.map((d) => (
+                  <option key={d} value={d}>
+                    {formatDayLabel(d)}
+                  </option>
+                ))}
+              </select>
+              <p className="text-[10.5px] text-text-tertiary mt-1">Solo lunes a viernes de la semana actual, hasta hoy.</p>
+            </>
+          )}
         </div>
         <div>
           <label className={label}>Marca</label>

@@ -1,12 +1,32 @@
 import { createClient } from "@supabase/supabase-js";
 import { MAX_QUANTITY, MIN_DESCRIPTION, type ExtraRole, type ExtraStatus } from "./extra-content";
-import { CLOSED_DAY_MESSAGE, currentWeekBogota, isEditableDay, validateEvidenceFile } from "./evidence";
+import { CLOSED_DAY_MESSAGE, FUTURE_DAY_MESSAGE, currentWeekBogota, isDesignerEditableDay, isEditableDay, validateEvidenceFile } from "./evidence";
 import type { Client, DailyCommunityLog, DailyDesignLog, DailyVideoLog, Person, Project, Task } from "./types";
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
-const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
+// Acepta tanto el nombre clásico (ANON_KEY) como el nuevo de Supabase (PUBLISHABLE_KEY).
+const anon =
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ??
+  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ??
+  "";
 
-export const supabase = url && anon ? createClient(url, anon) : null;
+/**
+ * Justo después de iniciar sesión, PostgREST a veces rechaza el token recién emitido con
+ * PGRST303 "JWT issued at future": los relojes de los servidores de Supabase difieren por
+ * un instante. Es transitorio, así que se reintenta la petición unas pocas veces.
+ */
+const resilientFetch: typeof fetch = async (input, init) => {
+  let res = await fetch(input, init);
+  for (let attempt = 0; attempt < 3 && res.status === 401; attempt++) {
+    const body = await res.clone().text().catch(() => "");
+    if (!body.includes("PGRST303") || !body.includes("future")) break;
+    await new Promise((r) => setTimeout(r, 700 * (attempt + 1)));
+    res = await fetch(input, init);
+  }
+  return res;
+};
+
+export const supabase = url && anon ? createClient(url, anon, { global: { fetch: resilientFetch } }) : null;
 
 /**
  * Error de guardado en el servidor. Las funciones saveDaily*Log lo lanzan cuando
@@ -1219,6 +1239,8 @@ export async function getDailyDesignLog(
 export async function saveDailyDesignLog(
   log: Omit<DailyDesignLog, "id" | "updatedAt"> & { id?: string }
 ): Promise<DailyDesignLog> {
+  // El diseñador puede guardar días anteriores, pero NUNCA fechas futuras.
+  if (!isDesignerEditableDay(log.date)) throw new SaveError(FUTURE_DAY_MESSAGE);
   const canonicalId = getCanonicalDesignerId(log.designerId);
   const finalId = log.id || `dlog-${log.date}-${canonicalId}`;
   const now = new Date().toISOString();
@@ -1885,7 +1907,10 @@ export async function addExtraContent(input: {
   files: File[];
 }): Promise<ExtraContentItem> {
   if (!supabase) throw new SaveError("Supabase no está configurado.");
-  if (!isEditableDay(input.date)) throw new SaveError(CLOSED_DAY_MESSAGE);
+  // Diseñador AI: puede cargar días anteriores (no futuros). Community Manager: solo semana actual.
+  if (input.role === "disenador_ai") {
+    if (!isDesignerEditableDay(input.date)) throw new SaveError(FUTURE_DAY_MESSAGE);
+  } else if (!isEditableDay(input.date)) throw new SaveError(CLOSED_DAY_MESSAGE);
   if (input.files.length === 0) throw new SaveError("Adjunta al menos una imagen de evidencia.");
   if (input.description.trim().length < MIN_DESCRIPTION)
     throw new SaveError(`Describe el motivo y quién lo solicitó (mínimo ${MIN_DESCRIPTION} caracteres).`);

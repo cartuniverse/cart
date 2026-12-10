@@ -81,3 +81,12 @@ export function toCsv(rows: (string | number)[][]): string {
   // BOM para que Excel respete tildes
   return "﻿" + rows.map((r) => r.map(csvCell).join(";")).join("\r\n");
 }
+
+/** Últimos `n` días (hasta hoy, orden cronológico): historial del diseñador, que puede cargar días anteriores. */
+export function recentDays(n = 60): string[] {
+  const { today } = currentWeekBogota();
+  const [y, m, d] = today.split("-").map(Number);
+  return Array.from({ length: n }, (_, i) =>
+    new Date(Date.UTC(y, m - 1, d - (n - 1 - i))).toISOString().slice(0, 10)
+  );
+}

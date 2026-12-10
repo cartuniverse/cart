@@ -33,7 +33,7 @@ import {
 import type { DailyDesignLog } from "@/lib/types";
 import { EvidenceRequiredModal } from "@/components/evidence-required-modal";
 import { ExtraContentButton } from "@/components/extra-content-button";
-import { CLOSED_DAY_MESSAGE, isEditableDay, isValidEvidenceUrl, missingEvidenceKeys, validateEvidenceFile } from "@/lib/evidence";
+import { FUTURE_DAY_MESSAGE, isDesignerEditableDay, isValidEvidenceUrl, missingEvidenceKeys, validateEvidenceFile } from "@/lib/evidence";
 
 // ─── Tipos internos ───────────────────────────────────────────────────────────
 type FormatKey = "clHistorias" | "clMovimiento" | "clPost" | "clHistoriaProducto" | "clHistoriaInteractiva" | "mtHistorias" | "mtCarruseles";
@@ -356,8 +356,8 @@ export function DesignerDailyView({
     getMonthlyDesignLogs(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, designerId).then(setMonthLogs);
   }, [calendarMonth, designerId]);
 
-  // Requisito 4.4: solo el día de hoy es editable; los días pasados son de solo lectura.
-  const isEditable = isEditableDay(currentISO);
+  // El diseñador puede cargar hoy y cualquier día/semana anterior; los días futuros son de solo lectura.
+  const isEditable = isDesignerEditableDay(currentISO);
 
   const updateCount = (key: FormatKey, delta: number) => {
     if (!isEditable) return;
@@ -380,7 +380,7 @@ export function DesignerDailyView({
   const handleSave = async () => {
     if (!dayLoaded) return;
     if (!isEditable) {
-      setSaveError(CLOSED_DAY_MESSAGE);
+      setSaveError(FUTURE_DAY_MESSAGE);
       return;
     }
     if (missingFormats.length > 0) {
@@ -585,7 +585,7 @@ export function DesignerDailyView({
       {/* Requisito 4.4: banner de día cerrado / recordatorio de evidencia obligatoria */}
       {!isEditable ? (
         <div role="status" className="mx-5 mt-4 rounded-xl bg-amber-500/10 border border-amber-500/40 px-4 py-2.5 text-[12px] font-semibold text-amber-700 dark:text-amber-300">
-          🔒 {CLOSED_DAY_MESSAGE}
+          🔒 {FUTURE_DAY_MESSAGE}
         </div>
       ) : null}
 
