@@ -2,6 +2,11 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertCircle,
+  FilePlus,
+  ImageUp,
+  Music2,
+  Smartphone,
   Calendar as CalendarIcon,
   Check,
   ChevronLeft,
@@ -38,7 +43,8 @@ import type { DailyCommunityLog } from "@/lib/types";
 import { EvidenceSlot } from "@/components/evidence-slot";
 import { EvidenceRequiredModal } from "@/components/evidence-required-modal";
 import { ExtraContentButton } from "@/components/extra-content-button";
-import { DesignerPieces, extraCategory } from "@/components/social-publish-inbox";
+import { LizzWeeklyReport } from "@/components/views/lizz-weekly-report";
+import { LizzInbox, extraCategory, type BrandCounts } from "@/components/social-publish-inbox";
 import { ExtraCapturesButton, ExtraCapturesPanel } from "@/components/extra-captures";
 import { CLOSED_DAY_MESSAGE, isEditableDay } from "@/lib/evidence";
 
@@ -76,7 +82,7 @@ const ALL_FORMATS: FormatItemConfig[] = [
   // Historias
   {
     key: "historiaOrganica",
-    label: "Orgánicos (Video)",
+    label: "Historia video orgánico",
     category: "historias",
     icon: Film,
     color: "#ec4899",
@@ -242,6 +248,7 @@ export function CommunityDailyView({
   // El aviso y el rojo SOLO aparecen después de pulsar "Guardar día" (no al pulsar "+")
   const [attemptedSave, setAttemptedSave] = useState(false);
   const [showEvidenceModal, setShowEvidenceModal] = useState(false);
+  const [brandCounts, setBrandCounts] = useState<BrandCounts>({ CL: { done: 0, total: 0 }, MT: { done: 0, total: 0 } });
 
   // Estado adicional para TikTok del otro proyecto
   const [otherProjectTiktok, setOtherProjectTiktok] = useState<number>(0);
@@ -252,7 +259,13 @@ export function CommunityDailyView({
   const [evidenceItems, setEvidenceItems] = useState<EvidenceItem[]>([]);
   const [evidenceLoaded, setEvidenceLoaded] = useState(false);
   const [uploadingKey, setUploadingKey] = useState<string | null>(null);
-  const [previewModal, setPreviewModal] = useState<{ url: string; title: string } | null>(null);
+  const [previewModal, setPreviewModal] = useState<{ url: string; title: string; urls?: string[]; index?: number } | null>(null);
+  const stepPreview = (d: number) =>
+    setPreviewModal((v) => {
+      if (!v?.urls || v.urls.length < 2) return v;
+      const index = ((v.index ?? 0) + d + v.urls.length) % v.urls.length;
+      return { ...v, index, url: v.urls[index] };
+    });
 
   // Contenido adicional de la semana (registrado) y capturas adicionales que Lizz adjuntó en la semana
   const [weekExtras, setWeekExtras] = useState<ExtraContentItem[]>([]);
@@ -420,20 +433,25 @@ export function CommunityDailyView({
 
   // El TikTok del otro proyecto ya NO se autoguarda poniendo en 0 el resto de formatos
   // (eso borraba el registro de ese proyecto). Se guarda con "Guardar día", fusionando.
+  // Autoguardado: cada +/− marca el día como pendiente y se guarda solo tras una pausa corta.
+  const autoDirty = useRef(false);
   const handleOtherTiktokChange = (delta: number) => {
     if (!isEditable || !canSave) return;
     setOtherProjectTiktok((v) => Math.max(0, v + delta));
     setOtherDirty(true);
+    autoDirty.current = true;
   };
 
   const handleIncrement = (key: keyof CommunityDailyCounts) => {
     if (!isEditable || !canSave) return;
     setCounts((prev) => ({ ...prev, [key]: prev[key] + 1 }));
+    autoDirty.current = true;
   };
 
   const handleDecrement = (key: keyof CommunityDailyCounts) => {
     if (!isEditable || !canSave) return;
     setCounts((prev) => ({ ...prev, [key]: Math.max(0, prev[key] - 1) }));
+    autoDirty.current = true;
   };
 
   // ── Evidencia (requisito 4.4) ──
@@ -496,7 +514,6 @@ export function CommunityDailyView({
       // Recién aquí (al guardar) se marcan en rojo los formatos y se muestra el modal
       setAttemptedSave(true);
       setSaveError(null);
-      setShowEvidenceModal(true);
       return;
     }
     // Un día nuevo sin ninguna pieza no se puede guardar (no habría evidencia que respalde nada)
@@ -504,6 +521,16 @@ export function CommunityDailyView({
       setSaveError("No hay piezas registradas. Suma al menos una pieza y adjunta su captura de pantalla para guardar el día.");
       return;
     }
+    await persistDay();
+  };
+
+  /** Guarda los conteos del día (y el TikTok de la otra marca si cambió). Lo usan el botón y el autoguardado. */
+  // Día/marca visibles ahora mismo: un guardado que termina tarde (de otro día) no debe tocar el estado actual
+  const viewKeyRef = useRef("");
+  viewKeyRef.current = `${currentIso}|${currentProjectName}`;
+  const persistDay = async () => {
+    const myKey = `${currentIso}|${currentProjectName}`;
+    const stillHere = () => viewKeyRef.current === myKey;
     setIsSaving(true);
     setSavedSuccess(false);
     setSaveError(null);
@@ -525,8 +552,10 @@ export function CommunityDailyView({
         formatTiktok: counts.tiktok,
       });
 
-      setHadLog(true);
-      setAttemptedSave(false);
+      if (stillHere()) {
+        setHadLog(true);
+        setAttemptedSave(false);
+      }
       setWeeklyLogs((prev) => ({
         ...prev,
         [currentIso]: saved,
@@ -549,8 +578,10 @@ export function CommunityDailyView({
           formatPost: otherLog?.formatPost ?? 0,
           formatTiktok: otherProjectTiktok,
         });
-        setOtherLog(savedOther);
-        setOtherDirty(false);
+        if (stillHere()) {
+          setOtherLog(savedOther);
+          setOtherDirty(false);
+        }
       }
 
       if (typeof window !== "undefined") {
@@ -566,6 +597,24 @@ export function CommunityDailyView({
       setIsSaving(false);
     }
   };
+
+  // Autoguardado de los contadores: 600 ms después del último +/−, en cola para no pisar guardados.
+  const saveChain = useRef<Promise<void>>(Promise.resolve());
+  const pendingSave = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (!autoDirty.current || !canSave || !isEditable) return;
+    const run = () => {
+      pendingSave.current = null;
+      autoDirty.current = false;
+      saveChain.current = saveChain.current.then(() => persistDay());
+    };
+    pendingSave.current = run;
+    const t = setTimeout(run, 600);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [counts, otherProjectTiktok]);
+  // Si cambia el día con un guardado pendiente, se guarda de inmediato (con los datos del día anterior).
+  useEffect(() => () => pendingSave.current?.(), [currentIso, currentProjectName]);
 
   // Totales acumulados de la semana por formato
   const weeklyTotalsByFormat = useMemo(() => {
@@ -626,703 +675,373 @@ export function CommunityDailyView({
   const tiktokLabel =
     currentProjectName === "Casa Luifer" ? "Videos TikTok Casa Luifer" : "Videos TikTok Montana";
 
-  return (
-    <div className="flex-1 flex flex-col min-w-0 bg-bg overflow-y-auto pb-12">
-      {/* ── HEADER SUPERIOR ── */}
-      <header className="h-[60px] bg-surface border-b border-[var(--border)] px-6 lg:px-8 flex items-center justify-between shrink-0 sticky top-0 z-20">
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2 text-[12.5px] font-medium text-text-tertiary">
-            <span>Mi espacio</span>
-            <span>›</span>
-            <span className="text-text-primary font-semibold">Diario de hoy</span>
-          </div>
+  // ── Vista "Hoy" (bandeja + conteo) ──
+  const todayIso = toISODate(new Date());
+  const brandCode = currentProjectName === "Montana" ? "MT" : "CL";
+  const dateLabel = `${DAY_NAMES[selectedDate.getDay()]} ${selectedDate.getDate()} ${MONTH_NAMES[selectedDate.getMonth()].slice(0, 3)}`;
+  // Navegación entre semanas: se mantiene el mismo día de la semana (sin pasar de hoy)
+  const isCurrentWeek = weekISOStrings.includes(todayIso) || weekISOStrings[0] > todayIso;
+  const shiftWeek = (n: number) => {
+    const d = new Date(selectedDate);
+    d.setHours(12, 0, 0, 0);
+    d.setDate(d.getDate() + 7 * n);
+    setSelectedDate(toISODate(d) > todayIso ? new Date() : d);
+  };
+  const weekLabel = `${weekDays[0].getDate()}–${weekDays[4].getDate()} ${MONTH_NAMES[weekDays[4].getMonth()].slice(0, 3)}`;
+  const tiktokMissingFor = (project: string) => (project === currentProjectName ? missingCurrent.length > 0 : otherTiktokMissing);
+  const firstMissingTiktok = missingCurrent.length > 0 ? currentProjectName : otherTiktokMissing ? otherProjectName : null;
+  const goToTiktok = (project: string) =>
+    document.getElementById(`tiktok-${project === "Montana" ? "MT" : "CL"}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+  const extraSections = (["historias", "feed", "tiktok"] as const).filter((s) => extraAllowed(currentProjectName, s) > 0);
+  const extraAllowedTotal = extraSections.reduce((n, s) => n + extraAllowed(currentProjectName, s), 0);
+  const extraUsedTotal = extraSections.reduce((n, s) => n + extraItemsFor(currentProjectName, s).length, 0);
+  const extrasOpen = extraSections.some((s) => extraOpen[`${currentProjectName}|${s}`]);
 
-          {/* Toggle de vistas: Diario vs Resumen Semanal */}
-          <div className="hidden sm:flex items-center p-0.5 rounded-xl bg-surface-2 ml-4">
-            <button
-              type="button"
-              onClick={() => setActiveTab("diario")}
-              className={`px-3 py-1 rounded-lg text-[12px] font-semibold transition cursor-pointer ${
-                activeTab === "diario" ? "bg-surface text-text-primary shadow-xs" : "text-text-tertiary hover:text-text-secondary"
-              }`}
-            >
-              Registro diario
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab("resumen")}
-              className={`px-3 py-1 rounded-lg text-[12px] font-semibold transition cursor-pointer ${
-                activeTab === "resumen" ? "bg-surface text-text-primary shadow-xs" : "text-text-tertiary hover:text-text-secondary"
-              }`}
-            >
-              Resumen semanal
-            </button>
+  const MiniCounter = ({ value, onMinus, onPlus, wide }: { value: number; onMinus: () => void; onPlus: () => void; wide?: boolean }) => (
+    <div className={`flex items-center gap-0.5 p-[3px] ${wide ? "w-full justify-between bg-surface rounded-[14px]" : "bg-surface-2 rounded-2xl shrink-0"}`}>
+      <button
+        type="button"
+        onClick={onMinus}
+        disabled={!isEditable || !canSave || value <= 0}
+        aria-label="Restar"
+        className={`${wide ? "w-6 h-6 bg-surface-2" : "w-[26px] h-[26px] bg-surface"} rounded-full flex items-center justify-center text-text-secondary cursor-pointer hover:scale-110 active:scale-90 transition disabled:opacity-40 disabled:hover:scale-100`}
+      >
+        <Minus className="w-3 h-3" />
+      </button>
+      <span className={`${wide ? "" : "w-[22px]"} text-center text-[14px] font-extrabold select-none tabular-nums ${value > 0 ? "text-text-primary" : "text-text-tertiary"}`}>{value}</span>
+      <button
+        type="button"
+        onClick={onPlus}
+        disabled={!isEditable || !canSave}
+        aria-label="Sumar"
+        className={`${wide ? "w-6 h-6" : "w-[26px] h-[26px]"} rounded-full bg-[#D9CCF7] text-[#3F2A88] flex items-center justify-center cursor-pointer hover:scale-110 active:scale-90 transition disabled:opacity-40 disabled:hover:scale-100`}
+      >
+        <Plus className="w-3 h-3" />
+      </button>
+    </div>
+  );
+
+  const fmtRow = (fmt: FormatItemConfig) => {
+    const target = fmt.weeklyTargets[currentProjectName] ?? 5;
+    const week = weeklyTotalsByFormat[fmt.key];
+    const pct = target > 0 ? Math.min(100, (week / target) * 100) : 0;
+    return (
+      <div key={fmt.key} className="flex items-center gap-2.5 py-1">
+        <div className="flex-1 min-w-0 flex flex-col gap-1">
+          <span className="text-[13px] font-semibold text-text-primary truncate">{fmt.label}</span>
+          <div className="flex items-center gap-1.5">
+            <div className="flex-1 h-1.5 rounded-[3px] bg-surface-2 overflow-hidden">
+              <div className="h-full rounded-[3px] bg-[#B9A3EC] transition-all duration-500" style={{ width: `${pct}%` }} />
+            </div>
+            <span className="text-[10px] font-bold text-text-tertiary tabular-nums">
+              {week}/{target}
+            </span>
           </div>
         </div>
+        <MiniCounter value={counts[fmt.key]} onMinus={() => handleDecrement(fmt.key)} onPlus={() => handleIncrement(fmt.key)} />
+      </div>
+    );
+  };
 
-        {/* Controles de marca, fecha y guardado */}
-        <div className="flex items-center gap-3">
-          {/* Selector de Proyecto */}
-          <div className="flex items-center bg-surface-2 p-0.5 rounded-xl">
-            {["Casa Luifer", "Montana"].map((proj) => {
-              const isActive = proj === currentProjectName;
+  return (
+    <div className="flex-1 flex flex-col min-w-0 bg-bg overflow-y-auto pb-12">
+      <div className="px-5 lg:px-7 pt-6 pb-7 w-full max-w-[1500px] mx-auto flex flex-col gap-[18px]">
+        {/* ── TOP BAR ── */}
+        <div className="flex flex-wrap items-center gap-3.5">
+          {/* Selector de marca con conteo publicadas/total */}
+          <div className="flex gap-1 p-[5px] rounded-[26px] bg-surface shadow-[0_2px_5px_rgba(17,17,19,0.05)]">
+            {(["Casa Luifer", "Montana"] as const).map((proj) => {
+              const on = proj === currentProjectName;
+              const c = brandCounts[proj === "Montana" ? "MT" : "CL"];
               return (
                 <button
                   key={proj}
                   type="button"
                   onClick={() => handleSelectProject(proj)}
-                  className={`h-7 px-3 rounded-lg text-[12px] font-semibold transition cursor-pointer ${
-                    isActive ? "bg-surface text-text-primary shadow-xs" : "text-text-tertiary hover:text-text-secondary"
+                  className={`flex items-center gap-2 px-4 py-2.5 rounded-[22px] text-[14px] font-bold cursor-pointer transition ${
+                    on ? "bg-[#B9A3EC] text-[#3F2A88]" : "text-text-primary hover:bg-surface-2"
                   }`}
                 >
+                  <span className={`w-2.5 h-2.5 rounded-full ${proj === "Montana" ? "bg-[#3B82F6]" : "bg-[#3F2A88]"}`} />
                   {proj}
+                  <span className={`px-2 py-0.5 rounded-xl text-[11px] font-bold tabular-nums ${on ? "bg-white/20 text-white" : "bg-surface-2 text-text-secondary"}`}>
+                    {c.done}/{c.total}
+                  </span>
                 </button>
               );
             })}
           </div>
 
-          {/* CALENDARIO Y NAVEGADOR DE FECHA */}
-          <div className="relative">
-            <div className="flex items-center bg-surface border border-[var(--border)] rounded-xl h-9 px-1.5 shadow-2xs">
-              <button
-                type="button"
-                onClick={() => {
-                  const prev = new Date(selectedDate);
-                  prev.setDate(prev.getDate() - 1);
-                  setSelectedDate(prev);
-                }}
-                className="p-1 rounded-lg text-text-tertiary hover:text-text-primary hover:bg-surface-2 transition cursor-pointer"
-                title="Día anterior"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShowCalendarPopover(!showCalendarPopover)}
-                className="flex items-center gap-2 px-2 text-[12px] font-semibold text-text-primary hover:text-pink-500 transition cursor-pointer"
-              >
-                <CalendarIcon className="w-3.5 h-3.5 text-pink-500" />
-                <span className="capitalize">
-                  {selectedDate.toLocaleDateString("es-ES", { weekday: "short", day: "numeric", month: "short" })}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  const next = new Date(selectedDate);
-                  next.setDate(next.getDate() + 1);
-                  setSelectedDate(next);
-                }}
-                className="p-1 rounded-lg text-text-tertiary hover:text-text-primary hover:bg-surface-2 transition cursor-pointer"
-                title="Día siguiente"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* POPOVER CALENDARIO */}
-            {showCalendarPopover && (
-              <div className="absolute right-0 mt-2 z-50 bg-surface rounded-2xl p-4 shadow-xl border border-[var(--border)] w-64">
-                <div className="text-[11px] font-bold text-text-tertiary uppercase tracking-wider mb-2">
-                  Seleccionar día
-                </div>
-                <input
-                  type="date"
-                  value={currentIso}
-                  onChange={(e) => {
-                    if (e.target.value) {
-                      setSelectedDate(new Date(e.target.value + "T12:00:00"));
-                      setShowCalendarPopover(false);
-                    }
-                  }}
-                  className="w-full text-xs p-2.5 bg-surface-2 rounded-xl mb-3 text-text-primary focus:outline-none"
-                />
+          {/* Días L–V */}
+          <div className="flex items-center gap-1 p-[5px] rounded-[26px] bg-surface shadow-[0_2px_5px_rgba(17,17,19,0.05)]">
+            <button
+              type="button"
+              onClick={() => shiftWeek(-1)}
+              aria-label="Semana anterior"
+              title="Semana anterior"
+              className="w-8 h-8 rounded-full flex items-center justify-center text-text-secondary hover:bg-surface-2 cursor-pointer"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            {weekDays.map((d, idx) => {
+              const iso = weekISOStrings[idx];
+              const on = iso === currentIso;
+              const future = iso > todayIso;
+              return (
                 <button
+                  key={iso}
                   type="button"
-                  onClick={() => {
-                    setSelectedDate(new Date());
-                    setShowCalendarPopover(false);
-                  }}
-                  className="w-full text-center text-xs font-semibold bg-pink-500 text-white hover:bg-pink-600 py-2 rounded-xl transition shadow-xs cursor-pointer"
+                  onClick={() => setSelectedDate(new Date(iso + "T12:00:00"))}
+                  className={`w-[52px] py-1.5 rounded-[20px] flex flex-col items-center cursor-pointer transition ${
+                    on ? "bg-[#D9CCF7]" : "hover:bg-surface-2"
+                  } ${future && !on ? "opacity-45" : ""}`}
                 >
-                  Ir a Hoy
+                  <span className={`text-[10px] font-bold ${on ? "text-[#3F2A88]" : "text-text-tertiary"}`}>{DAY_LETTERS[idx]}</span>
+                  <span className={`text-[14px] font-bold ${on ? "text-[#3F2A88]" : "text-text-primary"}`}>{d.getDate()}</span>
                 </button>
-              </div>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => shiftWeek(1)}
+              disabled={isCurrentWeek}
+              aria-label="Semana siguiente"
+              title="Semana siguiente"
+              className="w-8 h-8 rounded-full flex items-center justify-center text-text-secondary hover:bg-surface-2 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+            {!isCurrentWeek && (
+              <button
+                type="button"
+                onClick={() => setSelectedDate(new Date())}
+                className="ml-1 px-3 h-8 rounded-[18px] bg-[#D9CCF7] text-[#3F2A88] text-[11.5px] font-bold cursor-pointer hover:bg-[#CBB9F3]"
+              >
+                Hoy
+              </button>
             )}
           </div>
 
+          <div className="flex-1 min-w-[160px] flex flex-col gap-0.5">
+            <span className="text-[18px] font-bold text-text-primary whitespace-nowrap">{dateLabel}</span>
+            <span className="text-[12px] text-text-tertiary whitespace-nowrap">
+              {isEditable ? "Editable hasta hoy" : "🔒 Solo lectura"} · semana {weekLabel}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab(activeTab === "diario" ? "resumen" : "diario")}
+            className="h-10 px-4 rounded-[20px] bg-surface text-[12.5px] font-semibold text-text-secondary hover:text-text-primary shadow-[0_2px_5px_rgba(17,17,19,0.05)] cursor-pointer transition"
+          >
+            {activeTab === "diario" ? "Resumen semanal" : "Volver a hoy"}
+          </button>
+
           <ExtraContentButton role="community_manager" ownerId={CM_ID} ownerName="Lizz" />
 
-          {saveError && (
-            <span
-              role="alert"
-              title={saveError}
-              className="max-w-[420px] text-right leading-tight text-[11px] font-semibold text-red-600 dark:text-red-400"
-            >
-              ⚠ No se guardó en el servidor: {saveError}
-            </span>
-          )}
-
-          {/* Botón Guardar */}
           <button
             type="button"
             onClick={handleSaveDay}
             disabled={isSaving || !canSave || !isEditable}
-            className={`h-9 px-4 rounded-xl text-[12px] font-semibold flex items-center gap-2 transition shadow-xs cursor-pointer ${
-              savedSuccess
-                ? "bg-emerald-600 text-white"
-                : "bg-[#111113] text-white dark:bg-white dark:text-[#111113] hover:opacity-90 active:scale-95"
+            className={`flex items-center gap-2 px-5 py-[13px] rounded-3xl text-[14px] font-bold cursor-pointer transition active:scale-95 disabled:opacity-60 disabled:cursor-not-allowed ${
+              savedSuccess ? "bg-emerald-500 text-white" : "bg-[#D9CCF7] text-[#3F2A88] hover:bg-[#CBB9F3]"
             }`}
           >
-            {isSaving ? (
-              <>
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>Guardando...</span>
-              </>
-            ) : savedSuccess ? (
-              <>
-                <Check className="w-3.5 h-3.5" />
-                <span>¡Guardado!</span>
-              </>
-            ) : (
-              <>
-                <Check className="w-3.5 h-3.5" />
-                <span>Guardar día</span>
-              </>
-            )}
+            {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+            {isSaving ? "Guardando..." : savedSuccess ? "¡Guardado!" : "Guardar día"}
           </button>
         </div>
-      </header>
 
-      {/* ── CONTENIDO PRINCIPAL ── */}
-      <div className="p-6 lg:p-8 max-w-[1400px] mx-auto w-full flex flex-col gap-6">
-        {/* Banner Hero */}
-        <div className="rounded-2xl bg-surface p-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-6 shadow-sm">
-          <div className="flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-pink-500/10 text-pink-500 flex items-center justify-center font-bold text-base shrink-0">
-              {currentProjectName === "Casa Luifer" ? "CL" : "MT"}
+        {/* ── ERROR AL GUARDAR ── */}
+        {(attemptedSave && firstMissingTiktok) || saveError ? (
+          <div role="alert" className="flex items-center gap-3 px-[18px] py-3.5 rounded-[20px] bg-[#FEE2E2] dark:bg-rose-500/15">
+            <AlertCircle className="w-5 h-5 text-[#B91C1C] shrink-0" />
+            <div className="flex-1 min-w-0 flex flex-col gap-0.5">
+              <span className="text-[14px] font-extrabold text-[#991B1B] dark:text-rose-300">No se guardó el día</span>
+              <span className="text-[12px] text-[#B91C1C] dark:text-rose-300">
+                {attemptedSave && firstMissingTiktok
+                  ? `Registraste ${firstMissingTiktok === currentProjectName ? counts.tiktok : otherProjectTiktok} TikTok de ${firstMissingTiktok} sin captura. Sube al menos una captura del video de ${firstMissingTiktok} y vuelve a guardar.`
+                  : saveError}
+              </span>
             </div>
-            <div>
-              <h1 className="text-[20px] font-bold text-text-primary tracking-tight">
-                {activeTab === "diario" ? "Registro diario de publicaciones" : "Resumen Semanal de Publicaciones"}
-              </h1>
-              <p className="text-[13px] text-text-secondary">
-                {currentProjectName} · Meta semanal: {metaSemanalTotal} piezas ({metaSemanalTotal - 5} Instagram + 5 TikTok)
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3 shrink-0">
-            <div className="w-24 h-16 rounded-xl bg-surface-2 p-2 flex flex-col items-center justify-center">
-              <span className="text-[22px] font-bold text-pink-500 leading-none">{totalHoy}</span>
-              <span className="text-[11px] font-medium text-text-tertiary mt-1">Hoy</span>
-            </div>
-            <div className="w-24 h-16 rounded-xl bg-surface-2 p-2 flex flex-col items-center justify-center">
-              <span className="text-[22px] font-bold text-text-primary leading-none">{totalSemana}</span>
-              <span className="text-[11px] font-medium text-text-tertiary mt-1">Semana</span>
-            </div>
-            <div className="w-24 h-16 rounded-xl bg-surface-2 p-2 flex flex-col items-center justify-center">
-              <span className="text-[22px] font-bold text-emerald-500 leading-none">{avanceSemanalPct}%</span>
-              <span className="text-[11px] font-medium text-text-tertiary mt-1">Meta</span>
-            </div>
-          </div>
-        </div>
-
-        {/* SELECTOR DE DÍAS L-V */}
-        <div className="grid grid-cols-5 gap-2.5">
-          {weekDays.map((d, idx) => {
-            const iso = weekISOStrings[idx];
-            const isSelected = iso === currentIso;
-            const count = iso === currentIso
-              ? counts.historiaOrganica +
-                counts.historiaProducto +
-                counts.historiaInteractiva +
-                counts.feedOrganico +
-                counts.feedCreativo +
-                counts.videoTestimonio +
-                counts.carrusel +
-                counts.post +
-                counts.tiktok
-              : (() => {
-                  const l = weeklyLogs[iso];
-                  return l
-                    ? (l.formatHistoriaOrganica ?? 0) +
-                      (l.formatHistoriaProducto ?? 0) +
-                      (l.formatHistoriaInteractiva ?? 0) +
-                      (l.formatFeedOrganico ?? 0) +
-                      (l.formatFeedCreativo ?? 0) +
-                      (l.formatVideoTestimonio ?? 0) +
-                      (l.formatCarrusel ?? 0) +
-                      (l.formatPost ?? 0) +
-                      (l.formatTiktok ?? 0)
-                    : 0;
-                })();
-
-            return (
+            {attemptedSave && firstMissingTiktok && (
               <button
-                key={iso}
                 type="button"
-                onClick={() => setSelectedDate(new Date(iso + "T12:00:00"))}
-                className={`rounded-xl p-3 flex flex-col items-center gap-1 transition cursor-pointer shadow-2xs ${
-                  isSelected
-                    ? "bg-pink-500 text-white font-bold"
-                    : "bg-surface hover:bg-surface-2 text-text-secondary"
-                }`}
+                onClick={() => goToTiktok(firstMissingTiktok)}
+                className="px-3.5 py-[9px] rounded-[18px] bg-[#B91C1C] text-white text-[12px] font-bold cursor-pointer hover:bg-[#991B1B] transition shrink-0"
               >
-                <span className="text-[11px] uppercase tracking-wider">{DAY_LETTERS[idx]}</span>
-                <span className={`text-[17px] font-bold ${isSelected ? "text-white" : "text-text-primary"}`}>
-                  {count}
-                </span>
-                <span className={`text-[10px] ${isSelected ? "text-white/80" : "text-text-tertiary"}`}>
-                  {d.getDate()} {MONTH_NAMES[d.getMonth()].slice(0, 3)}
-                </span>
+                Ir a TikTok {firstMissingTiktok}
               </button>
-            );
-          })}
-        </div>
+            )}
+          </div>
+        ) : null}
 
-        {/* ── VISTA 1: REGISTRO DIARIO ── */}
+        {/* ── VISTA HOY ── */}
         {activeTab === "diario" && (
-          <div className="flex flex-col gap-6">
-            {!isEditable ? (
-              <div role="status" className="rounded-xl bg-amber-500/10 border border-amber-500/40 px-4 py-2.5 text-[12px] font-semibold text-amber-700 dark:text-amber-300">
-                🔒 {CLOSED_DAY_MESSAGE}
-              </div>
-            ) : null}
+          <div className="flex flex-col xl:flex-row gap-5 items-start">
+            <LizzInbox date={currentIso} brand={brandCode} checkerName="Lizz" onCounts={setBrandCounts} />
 
-            {/* SECCIÓN 1: HISTORIAS (CON CAPTURA DE PANTALLA) */}
-            <div className="rounded-2xl bg-surface p-5 shadow-sm flex flex-col gap-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-xl bg-pink-500/10 text-pink-500 flex items-center justify-center">
-                    <Sparkles className="w-4 h-4" />
+            {/* Riel de conteo */}
+            <div className="w-full xl:w-[360px] shrink-0 flex flex-col gap-3.5">
+              {/* Mi conteo de hoy */}
+              <div className="rounded-[24px] bg-surface p-5 flex flex-col gap-3 shadow-[0_4px_20px_rgba(17,17,19,0.04)]">
+                <div className="flex items-center justify-between">
+                  <div className="flex flex-col gap-0.5">
+                    <span className="text-[16px] font-extrabold text-text-primary">Mi conteo de hoy</span>
+                    <span className="text-[12px] text-text-tertiary">{currentProjectName} · lo que publicaste</span>
                   </div>
-                  <div>
-                    <h2 className="text-[14px] font-bold text-text-primary">
-                      1. Historias Instagram · {currentProjectName}
-                    </h2>
-                    <p className="text-[11px] text-text-tertiary">
-                      Registra los formatos y adjunta la captura de historias de hoy
-                    </p>
+                  <div className="px-3 py-1.5 rounded-2xl bg-[#EFEAFB] dark:bg-[#7C5CD6]/20 flex flex-col items-center">
+                    <span className="text-[18px] font-extrabold text-[#5E44B8] dark:text-[#C4B5FD] leading-tight tabular-nums">{totalHoy}</span>
+                    <span className="text-[10px] font-semibold text-[#5E44B8] dark:text-[#C4B5FD]">hoy</span>
                   </div>
                 </div>
-                <div className="flex items-center gap-2.5 flex-wrap justify-end">
-                  <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-pink-500/10 text-pink-500">
-                    {counts.historiaOrganica + counts.historiaProducto + counts.historiaInteractiva} historias hoy
-                  </span>
-                  {extraBtn(currentProjectName, "historias")}
-                </div>
-              </div>
-
-              {/* Cards de formatos de historias */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                {ALL_FORMATS.filter((f) => f.category === "historias").map((fmt) => {
-                  const Icon = fmt.icon;
-                  const target = fmt.weeklyTargets[currentProjectName] ?? 5;
-                  const hoyVal = counts[fmt.key];
-                  const semanaVal = weeklyTotalsByFormat[fmt.key];
-
-                  return (
-                    <div
-                      key={fmt.key}
-                      className={`rounded-xl p-3.5 flex flex-col justify-between gap-3 transition shadow-2xs ${
-                        hoyVal > 0 ? "bg-pink-500/10" : "bg-surface-2/60"
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <div className="w-7 h-7 rounded-lg bg-surface flex items-center justify-center shrink-0 shadow-2xs">
-                            <Icon className="w-3.5 h-3.5" style={{ color: fmt.color }} />
-                          </div>
-                          <span className="text-[12.5px] font-bold text-text-primary leading-tight">
-                            {fmt.label}
-                          </span>
-                        </div>
-                        <span className="text-[11px] font-semibold text-text-tertiary shrink-0">
-                          {semanaVal}/{target}
-                        </span>
-                      </div>
-
-                      <div className="flex items-center justify-between bg-surface rounded-xl p-1 shadow-2xs">
-                        <button
-                          type="button"
-                          onClick={() => handleDecrement(fmt.key)}
-                          className="w-8 h-8 rounded-lg flex items-center justify-center text-text-secondary hover:bg-surface-2 transition cursor-pointer"
-                        >
-                          <Minus className="w-3.5 h-3.5" />
-                        </button>
-                        <span className="text-[17px] font-bold text-text-primary select-none">
-                          {hoyVal}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleIncrement(fmt.key)}
-                          className="w-8 h-8 rounded-lg bg-[#111113] dark:bg-white text-white dark:text-[#111113] flex items-center justify-center hover:opacity-90 active:scale-95 transition cursor-pointer"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                {(["historias", "feed"] as const).map((sec) => (
+                  <div key={sec} className="flex flex-col gap-0.5">
+                    <div className="flex items-center gap-1.5 pt-1.5 pb-0.5 text-text-tertiary">
+                      {sec === "historias" ? <Smartphone className="w-[13px] h-[13px]" /> : <LayoutGrid className="w-[13px] h-[13px]" />}
+                      <span className="text-[10px] font-bold tracking-[1px]">{sec === "historias" ? "HISTORIAS" : "FEED"}</span>
                     </div>
-                  );
-                })}
+                    {ALL_FORMATS.filter((f) => f.category === sec).map(fmtRow)}
+                  </div>
+                ))}
               </div>
 
-              {/* Historias recibidas de Samuel (izq.) y Miguel (der.) con check de subido */}
-              <DesignerPieces
-                date={currentIso}
-                brand={currentProjectName === "Montana" ? "MT" : "CL"}
-                category="historias"
-                checkerName="Lizz"
-              />
-              <ExtraCapturesPanel
-                open={!!extraOpen[`${currentProjectName}|historias`]}
-                title="Historias"
-                project={currentProjectName}
-                allowed={extraAllowed(currentProjectName, "historias")}
-                items={extraItemsFor(currentProjectName, "historias")}
-                canEdit={isEditable}
-                uploading={uploadingKey === `${currentProjectName}|extra_historias`}
-                onFiles={(files) => handleExtraFiles(currentProjectName, "historias", files)}
-                onRemove={handleExtraRemove}
-                onPreview={(url, title) => setPreviewModal({ url, title })}
-              />
-            </div>
-
-            {/* SECCIÓN 2: FEED INSTAGRAM */}
-            <div className="rounded-2xl bg-surface p-5 shadow-sm flex flex-col gap-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-xl bg-indigo-500/10 text-indigo-500 flex items-center justify-center">
-                    <LayoutGrid className="w-4 h-4" />
+              {/* TikTok · ambas marcas */}
+              <div className="rounded-[24px] bg-surface p-5 flex flex-col gap-3 shadow-[0_4px_20px_rgba(17,17,19,0.04)]">
+                <div className="flex items-center gap-2">
+                  <div className="w-[30px] h-[30px] rounded-[10px] bg-[#111113] dark:bg-white/10 flex items-center justify-center">
+                    <Music2 className="w-3.5 h-3.5 text-white" />
                   </div>
-                  <div>
-                    <h2 className="text-[14px] font-bold text-text-primary">
-                      2. Feed Instagram · {currentProjectName}
-                    </h2>
-                    <p className="text-[11px] text-text-tertiary">
-                      Videos orgánicos, creativos, testimonios, carruseles y posts
-                    </p>
-                  </div>
+                  <span className="flex-1 text-[14px] font-extrabold text-text-primary">TikTok · ambas marcas</span>
                 </div>
-                <div className="flex items-center gap-2.5 flex-wrap justify-end">
-                  <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-indigo-500/10 text-indigo-500">
-                    {counts.feedOrganico + counts.feedCreativo + counts.videoTestimonio + counts.carrusel + counts.post} piezas hoy
-                  </span>
-                  {extraBtn(currentProjectName, "feed")}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-                {ALL_FORMATS.filter((f) => f.category === "feed").map((fmt) => {
-                  const Icon = fmt.icon;
-                  const target = fmt.weeklyTargets[currentProjectName] ?? 5;
-                  const hoyVal = counts[fmt.key];
-                  const semanaVal = weeklyTotalsByFormat[fmt.key];
-
-                  return (
-                    <div
-                      key={fmt.key}
-                      className={`rounded-xl p-3 flex flex-col justify-between gap-3 transition shadow-2xs ${
-                        hoyVal > 0 ? "bg-indigo-500/10" : "bg-surface-2/60"
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <div className="w-6 h-6 rounded-lg bg-surface flex items-center justify-center shrink-0 shadow-2xs">
-                            <Icon className="w-3.5 h-3.5" style={{ color: fmt.color }} />
-                          </div>
-                          <span className="text-[12px] font-bold text-text-primary leading-tight truncate">
-                            {fmt.label}
-                          </span>
+                <div className="grid grid-cols-2 gap-2.5">
+                  {(["Casa Luifer", "Montana"] as const).map((project) => {
+                    const isCurrent = project === currentProjectName;
+                    const value = isCurrent ? counts.tiktok : otherProjectTiktok;
+                    const weekValue = isCurrent ? weeklyTotalsByFormat.tiktok : otherWeeklyTiktok + otherProjectTiktok;
+                    const items = evFor(project, "tiktok");
+                    const missing = attemptedSave && tiktokMissingFor(project);
+                    const change = (delta: number) => {
+                      if (isCurrent) delta > 0 ? handleIncrement("tiktok") : handleDecrement("tiktok");
+                      else handleOtherTiktokChange(delta);
+                    };
+                    const uploading = uploadingKey === `${project}|tiktok`;
+                    return (
+                      <div
+                        key={project}
+                        id={`tiktok-${project === "Montana" ? "MT" : "CL"}`}
+                        className={`rounded-[18px] p-3 flex flex-col gap-2 ${
+                          project === "Montana" ? "bg-[#DBEAFE] dark:bg-blue-500/15" : "bg-[#EFEAFB] dark:bg-[#7C5CD6]/15"
+                        } ${missing ? "ring-2 ring-[#F87171]" : ""}`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-[12px] font-bold text-text-primary">{project}</span>
+                          <span className="text-[10px] font-bold text-text-tertiary tabular-nums">{weekValue}/5</span>
                         </div>
-                        <span className="text-[10px] font-semibold text-text-tertiary shrink-0">
-                          {semanaVal}/{target}
-                        </span>
-                      </div>
-
-                      <div className="flex items-center justify-between bg-surface rounded-xl p-1 shadow-2xs">
-                        <button
-                          type="button"
-                          onClick={() => handleDecrement(fmt.key)}
-                          className="w-7 h-7 rounded-lg flex items-center justify-center text-text-secondary hover:bg-surface-2 transition cursor-pointer"
-                        >
-                          <Minus className="w-3 h-3" />
-                        </button>
-                        <span className="text-[16px] font-bold text-text-primary select-none">
-                          {hoyVal}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleIncrement(fmt.key)}
-                          className="w-7 h-7 rounded-lg bg-[#111113] dark:bg-white text-white dark:text-[#111113] flex items-center justify-center hover:opacity-90 active:scale-95 transition cursor-pointer"
-                        >
-                          <Plus className="w-3 h-3" />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Piezas de feed recibidas de Samuel (izq.) y Miguel (der.) con check de subido */}
-              <DesignerPieces
-                date={currentIso}
-                brand={currentProjectName === "Montana" ? "MT" : "CL"}
-                category="feed"
-                checkerName="Lizz"
-              />
-              <ExtraCapturesPanel
-                open={!!extraOpen[`${currentProjectName}|feed`]}
-                title="Feed"
-                project={currentProjectName}
-                allowed={extraAllowed(currentProjectName, "feed")}
-                items={extraItemsFor(currentProjectName, "feed")}
-                canEdit={isEditable}
-                uploading={uploadingKey === `${currentProjectName}|extra_feed`}
-                onFiles={(files) => handleExtraFiles(currentProjectName, "feed", files)}
-                onRemove={handleExtraRemove}
-                onPreview={(url, title) => setPreviewModal({ url, title })}
-              />
-            </div>
-
-            {/* SECCIÓN 3: TIKTOKS (CASA LUIFER Y MONTANA LADO A LADO) */}
-            <div className="rounded-2xl bg-surface p-5 shadow-sm flex flex-col gap-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-xl bg-cyan-500/10 text-cyan-500 flex items-center justify-center">
-                    <Video className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <h2 className="text-[14px] font-bold text-text-primary">
-                      3. TikToks de marcas
-                    </h2>
-                    <p className="text-[11px] text-text-tertiary">
-                      Registro de videos publicados en las cuentas de TikTok (Casa Luifer y Montana)
-                    </p>
-                  </div>
-                </div>
-                <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-cyan-500/10 text-cyan-500">
-                  {counts.tiktok + otherProjectTiktok} tiktoks hoy
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {[
-                  { project: "Casa Luifer", code: "CL", tint: "bg-pink-500/10 border border-pink-500/20", text: "text-pink-500" },
-                  { project: "Montana", code: "MT", tint: "bg-blue-500/10 border border-blue-500/20", text: "text-blue-500" },
-                ].map(({ project, code, tint, text }) => {
-                  const isCurrent = currentProjectName === project;
-                  const value = isCurrent ? counts.tiktok : otherProjectTiktok;
-                  const weekValue = isCurrent ? weeklyTotalsByFormat.tiktok : otherWeeklyTiktok + otherProjectTiktok;
-                  const change = (delta: number) => {
-                    if (isCurrent) {
-                      if (delta > 0) handleIncrement("tiktok");
-                      else handleDecrement("tiktok");
-                    } else {
-                      handleOtherTiktokChange(delta);
-                    }
-                  };
-                  return (
-                    <div key={project} className={`rounded-xl p-4 flex flex-col gap-3 transition shadow-2xs ${value > 0 ? tint : "bg-surface-2/60"}`}>
-                      <div className="flex justify-end">{extraBtn(project, "tiktok")}</div>
-                      <div className="flex items-center justify-between gap-4">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className={`w-10 h-10 rounded-xl bg-surface flex items-center justify-center shrink-0 shadow-2xs font-bold text-xs ${text}`}>
-                            {code}
+                        <MiniCounter wide value={value} onMinus={() => change(-1)} onPlus={() => change(1)} />
+                        {items.length > 0 ? (
+                          <div className="flex gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setPreviewModal({ url: items[0].url, title: `TikTok · ${project}`, urls: items.map((it) => it.url), index: 0 })}
+                              title="Ver captura"
+                              className="group relative flex-1 h-[52px] rounded-xl overflow-hidden bg-surface-2 cursor-zoom-in"
+                            >
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img src={items[0].url} alt={`Captura TikTok ${project}`} className="absolute inset-0 w-full h-full object-cover object-center transition duration-300 group-hover:scale-110" />
+                              <span className="absolute inset-0 bg-black/25 group-hover:bg-black/40 transition" />
+                              <span className="relative z-10 h-full flex items-center justify-center gap-1 text-[11px] font-bold text-white drop-shadow">
+                                <ImageIcon className="w-3.5 h-3.5" />
+                                {items.length} {items.length === 1 ? "captura" : "capturas"}
+                              </span>
+                            </button>
+                            {isEditable && (
+                              <div className="flex flex-col gap-1">
+                                <label className="w-6 h-6 rounded-lg bg-surface text-text-secondary flex items-center justify-center cursor-pointer hover:text-text-primary" title="Agregar otra captura">
+                                  {uploading ? <Loader2 className="w-3 h-3 animate-spin" /> : <Plus className="w-3 h-3" />}
+                                  <input type="file" accept="image/*" multiple className="hidden" onChange={(e) => { const f = Array.from(e.target.files ?? []); e.target.value = ""; if (f.length) handleEvidenceFiles(project, "tiktok", f); }} />
+                                </label>
+                                <button type="button" onClick={() => handleEvidenceRemove(items[items.length - 1])} className="w-6 h-6 rounded-lg bg-surface text-text-secondary flex items-center justify-center cursor-pointer hover:text-rose-600" title="Quitar última captura">
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              </div>
+                            )}
                           </div>
-                          <div>
-                            <div className="text-[13.5px] font-bold text-text-primary">Videos TikTok {project}</div>
-                            <div className="text-[11px] text-text-tertiary">
-                              Semana: <strong className="text-text-primary">{weekValue}</strong> / 5 videos
-                            </div>
-                          </div>
-                        </div>
-                        <div className="flex items-center bg-surface rounded-xl p-1 shadow-2xs shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => change(-1)}
-                            className="w-8 h-8 rounded-lg flex items-center justify-center text-text-secondary hover:bg-surface-2 transition cursor-pointer"
+                        ) : (
+                          <label
+                            className={`h-[52px] rounded-xl border-[1.5px] border-dashed flex items-center justify-center gap-1.5 text-[11px] font-semibold transition ${
+                              missing ? "bg-[#FEE2E2] border-[#F87171] text-[#B91C1C]" : "bg-surface border-[#D7D7DC] dark:border-white/20 text-text-secondary hover:border-[#B9A3EC]"
+                            } ${isEditable ? "cursor-pointer" : "cursor-not-allowed opacity-60"}`}
                           >
-                            <Minus className="w-3.5 h-3.5" />
-                          </button>
-                          <span className="w-9 text-center text-[17px] font-bold text-text-primary select-none">{value}</span>
-                          <button
-                            type="button"
-                            onClick={() => change(1)}
-                            className="w-8 h-8 rounded-lg bg-[#111113] dark:bg-white text-white dark:text-[#111113] flex items-center justify-center hover:opacity-90 active:scale-95 transition cursor-pointer"
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                            {uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ImageUp className="w-3.5 h-3.5" />}
+                            {missing ? "Falta captura" : "Subir captura"}
+                            <input
+                              type="file"
+                              accept="image/*"
+                              multiple
+                              disabled={!isEditable}
+                              className="hidden"
+                              onChange={(e) => {
+                                const f = Array.from(e.target.files ?? []);
+                                e.target.value = "";
+                                if (f.length) handleEvidenceFiles(project, "tiktok", f);
+                              }}
+                            />
+                          </label>
+                        )}
                       </div>
-                      {/* La captura del video subido a TikTok va aquí mismo, junto al contador */}
-                      <EvidenceSlot
-                        title={`Captura del video en TikTok · ${project}`}
-                        hint="Solo la imagen del video publicado"
-                        color="#06b6d4"
-                        items={evFor(project, "tiktok")}
-                        required={attemptedSave && value > 0}
-                        readOnly={!isEditable}
-                        uploading={uploadingKey === `${project}|tiktok`}
-                        onFiles={(files) => handleEvidenceFiles(project, "tiktok", files)}
-                        onRemove={handleEvidenceRemove}
-                        onPreview={(url, title) => setPreviewModal({ url, title })}
-                      />
-                      <ExtraCapturesPanel
-                        open={!!extraOpen[`${project}|tiktok`]}
-                        title="TikTok"
-                        project={project}
-                        allowed={extraAllowed(project, "tiktok")}
-                        items={extraItemsFor(project, "tiktok")}
-                        canEdit={isEditable}
-                        uploading={uploadingKey === `${project}|extra_tiktok`}
-                        onFiles={(files) => handleExtraFiles(project, "tiktok", files)}
-                        onRemove={handleExtraRemove}
-                        onPreview={(url, title) => setPreviewModal({ url, title })}
-                      />
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Capturas adicionales */}
+              <div className="rounded-[20px] bg-surface flex flex-col">
+                <button
+                  type="button"
+                  onClick={() => extraSections.forEach((s) => setExtraOpen((p) => ({ ...p, [`${currentProjectName}|${s}`]: !extrasOpen })))}
+                  disabled={extraSections.length === 0}
+                  className="flex items-center gap-2.5 px-4 py-3 text-left cursor-pointer disabled:cursor-default"
+                >
+                  <FilePlus className="w-4 h-4 text-[#7C5CD6] shrink-0" />
+                  <div className="flex-1 min-w-0 flex flex-col gap-px">
+                    <span className="text-[12px] font-bold text-text-primary">Capturas adicionales</span>
+                    <span className="text-[11px] text-text-tertiary truncate">
+                      {extraAllowedTotal === 0
+                        ? "Sin contenido adicional esta semana"
+                        : `${extraAllowedTotal} extra registrado${extraAllowedTotal === 1 ? "" : "s"} en ${extraSections.join(", ")} esta semana`}
+                    </span>
+                  </div>
+                  <span
+                    className={`px-2.5 py-1 rounded-[20px] text-[11px] font-semibold tabular-nums ${
+                      extraUsedTotal >= extraAllowedTotal ? "bg-[#EAF0FD] text-[#3B5BCC]" : "bg-[#FFF3DC] text-[#B45309]"
+                    }`}
+                  >
+                    {extraUsedTotal}/{extraAllowedTotal}
+                  </span>
+                </button>
+                {extraSections.map((s) => (
+                  <div key={s} className={extraOpen[`${currentProjectName}|${s}`] ? "px-3 pb-3" : ""}>
+                    <ExtraCapturesPanel
+                      open={!!extraOpen[`${currentProjectName}|${s}`]}
+                      title={s === "historias" ? "Historias" : s === "feed" ? "Feed" : "TikTok"}
+                      project={currentProjectName}
+                      allowed={extraAllowed(currentProjectName, s)}
+                      items={extraItemsFor(currentProjectName, s)}
+                      canEdit={isEditable}
+                      uploading={uploadingKey === `${currentProjectName}|extra_${s}`}
+                      onFiles={(files) => handleExtraFiles(currentProjectName, s, files)}
+                      onRemove={handleExtraRemove}
+                      onPreview={(url, title) => setPreviewModal({ url, title })}
+                    />
+                  </div>
+                ))}
               </div>
             </div>
           </div>
         )}
 
-        {/* ── VISTA 2: RESUMEN SEMANAL CLARO Y CON NÚMEROS PUNTUALES ── */}
-        {activeTab === "resumen" && (
-          <div className="flex flex-col gap-6">
-            <div className="rounded-2xl bg-surface p-6 shadow-sm flex flex-col gap-5">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-[var(--border)]">
-                <div>
-                  <h2 className="text-[16px] font-bold text-text-primary">
-                    Resumen Semanal Consolidado · {currentProjectName}
-                  </h2>
-                  <p className="text-[12px] text-text-tertiary">
-                    Auditoría puntual de cada formato y día de la semana
-                  </p>
-                </div>
-                <div className="flex items-center gap-3">
-                  <div className="px-3 py-1.5 rounded-xl bg-pink-500/10 text-pink-500 font-bold text-[12px]">
-                    Total: {totalSemana} de {metaSemanalTotal} piezas ({avanceSemanalPct}%)
-                  </div>
-                </div>
-              </div>
-
-              {/* TABLA RESUMEN CON NÚMEROS PUNTUALES */}
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-[12.5px]">
-                  <thead>
-                    <tr className="border-b border-[var(--border)] text-text-tertiary uppercase text-[10px] tracking-wider">
-                      <th className="py-3 px-3">Formato creativo</th>
-                      {weekDays.map((d, i) => (
-                        <th key={d.toISOString()} className="py-3 px-2 text-center">
-                          {DAY_LETTERS[i]} ({d.getDate()})
-                        </th>
-                      ))}
-                      <th className="py-3 px-3 text-center font-bold text-text-primary">Semana</th>
-                      <th className="py-3 px-3 text-center">Meta</th>
-                      <th className="py-3 px-3 text-right">Cumplimiento</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[var(--border)]">
-                    {ALL_FORMATS.map((fmt) => {
-                      const target = fmt.weeklyTargets[currentProjectName] ?? 5;
-                      const totalFormat = weeklyTotalsByFormat[fmt.key];
-                      const pct = target > 0 ? Math.min(100, Math.round((totalFormat / target) * 100)) : 0;
-                      const label = fmt.key === "tiktok" ? tiktokLabel : fmt.label;
-
-                      return (
-                        <tr key={fmt.key} className="hover:bg-surface-2/40 transition">
-                          <td className="py-3 px-3 font-semibold text-text-primary flex items-center gap-2">
-                            <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: fmt.color }} />
-                            <span>{label}</span>
-                          </td>
-                          {weekISOStrings.map((iso) => {
-                            const isSelected = iso === currentIso;
-                            const count = isSelected
-                              ? counts[fmt.key]
-                              : (weeklyLogs[iso] as any)?.[`format${fmt.key.charAt(0).toUpperCase() + fmt.key.slice(1)}`] ??
-                                (weeklyLogs[iso] as any)?.[fmt.key] ??
-                                0;
-
-                            return (
-                              <td key={iso} className="py-3 px-2 text-center">
-                                <span
-                                  className={`inline-block w-7 py-0.5 rounded-md text-[11.5px] font-bold ${
-                                    count > 0 ? "bg-surface-2 text-text-primary" : "text-text-tertiary"
-                                  }`}
-                                >
-                                  {count}
-                                </span>
-                              </td>
-                            );
-                          })}
-                          <td className="py-3 px-3 text-center font-bold text-text-primary">
-                            {totalFormat}
-                          </td>
-                          <td className="py-3 px-3 text-center font-medium text-text-secondary">
-                            {target}
-                          </td>
-                          <td className="py-3 px-3 text-right font-bold text-pink-500">
-                            {pct}%
-                          </td>
-                        </tr>
-                      );
-                    })}
-
-                    {/* Fila Total General */}
-                    <tr className="bg-surface-2/60 font-bold text-text-primary text-[13px]">
-                      <td className="py-3.5 px-3">TOTAL GENERAL</td>
-                      {weekDays.map((_, i) => {
-                        const iso = weekISOStrings[i];
-                        const count = iso === currentIso
-                          ? counts.historiaOrganica +
-                            counts.historiaProducto +
-                            counts.historiaInteractiva +
-                            counts.feedOrganico +
-                            counts.feedCreativo +
-                            counts.videoTestimonio +
-                            counts.carrusel +
-                            counts.post +
-                            counts.tiktok
-                          : (() => {
-                              const l = weeklyLogs[iso];
-                              return l
-                                ? (l.formatHistoriaOrganica ?? 0) +
-                                  (l.formatHistoriaProducto ?? 0) +
-                                  (l.formatHistoriaInteractiva ?? 0) +
-                                  (l.formatFeedOrganico ?? 0) +
-                                  (l.formatFeedCreativo ?? 0) +
-                                  (l.formatVideoTestimonio ?? 0) +
-                                  (l.formatCarrusel ?? 0) +
-                                  (l.formatPost ?? 0) +
-                                  (l.formatTiktok ?? 0)
-                                : 0;
-                            })();
-                        return (
-                          <td key={iso} className="py-3.5 px-2 text-center text-pink-500 font-bold">
-                            {count}
-                          </td>
-                        );
-                      })}
-                      <td className="py-3.5 px-3 text-center text-[15px] text-pink-500 font-bold">
-                        {totalSemana}
-                      </td>
-                      <td className="py-3.5 px-3 text-center text-[14px]">
-                        {metaSemanalTotal}
-                      </td>
-                      <td className="py-3.5 px-3 text-right text-[14px] text-emerald-500 font-bold">
-                        {avanceSemanalPct}%
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </div>
-        )}
+        {activeTab === "resumen" && <LizzWeeklyReport initialDate={selectedDate} />}
       </div>
 
       <EvidenceRequiredModal
@@ -1339,6 +1058,13 @@ export function CommunityDailyView({
         <div
           className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
           onClick={() => setPreviewModal(null)}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowLeft") stepPreview(-1);
+            if (e.key === "ArrowRight") stepPreview(1);
+            if (e.key === "Escape") setPreviewModal(null);
+          }}
+          tabIndex={-1}
+          ref={(el) => el?.focus()}
         >
           <div
             className="relative max-w-lg w-full bg-surface rounded-3xl p-4 shadow-2xl"
@@ -1357,11 +1083,36 @@ export function CommunityDailyView({
               </button>
             </div>
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={previewModal.url}
-              alt={previewModal.title}
-              className="w-full max-h-[75vh] object-contain rounded-2xl bg-black/5"
-            />
+            <div className="relative">
+              <img
+                src={previewModal.url}
+                alt={previewModal.title}
+                className="w-full max-h-[75vh] object-contain rounded-2xl bg-black/5"
+              />
+              {previewModal.urls && previewModal.urls.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    aria-label="Imagen anterior"
+                    onClick={() => stepPreview(-1)}
+                    className="absolute left-2 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/55 text-white flex items-center justify-center cursor-pointer hover:bg-black/75 hover:scale-110 transition"
+                  >
+                    <ChevronLeft className="w-5 h-5" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Imagen siguiente"
+                    onClick={() => stepPreview(1)}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/55 text-white flex items-center justify-center cursor-pointer hover:bg-black/75 hover:scale-110 transition"
+                  >
+                    <ChevronRight className="w-5 h-5" />
+                  </button>
+                  <span className="absolute bottom-2 left-1/2 -translate-x-1/2 px-2.5 py-1 rounded-full bg-black/60 text-white text-[11px] font-bold tabular-nums">
+                    {(previewModal.index ?? 0) + 1} / {previewModal.urls.length}
+                  </span>
+                </>
+              )}
+            </div>
           </div>
         </div>
       )}

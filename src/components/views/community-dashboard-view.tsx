@@ -123,7 +123,7 @@ const FORMAT_META: {
   targetCL: number;
   targetMT: number;
 }[] = [
-  { key: "formatHistoriaOrganica", label: "Historias · orgánicos", shortLabel: "Hist. orgánicas", color: "#ec4899", targetCL: 7, targetMT: 5 },
+  { key: "formatHistoriaOrganica", label: "Historias · video orgánico", shortLabel: "Hist. video org.", color: "#ec4899", targetCL: 7, targetMT: 5 },
   { key: "formatHistoriaProducto", label: "Historias · producto", shortLabel: "Hist. producto", color: "#f59e0b", targetCL: 7, targetMT: 5 },
   { key: "formatHistoriaInteractiva", label: "Historias · interactivas", shortLabel: "Hist. interactivas", color: "#f97316", targetCL: 7, targetMT: 5 },
   { key: "formatFeedOrganico", label: "Feed · videos orgánicos", shortLabel: "Feed orgánicos", color: "#6366f1", targetCL: 12, targetMT: 8 },

@@ -19,7 +19,11 @@ import { AudiovisualDailyView } from "@/components/views/audiovisual-daily-view"
 import { AudiovisualDashboardView } from "@/components/views/audiovisual-dashboard-view";
 import { CommunityDailyView } from "@/components/views/community-daily-view";
 import { CommunityDashboardView } from "@/components/views/community-dashboard-view";
+import { LizzHomeView } from "@/components/views/lizz-home-view";
+import { LizzWeeklyReport } from "@/components/views/lizz-weekly-report";
 import { DesignerDailyView } from "@/components/views/designer-daily-view";
+import { MiguelDashboardView, SamuelDashboardView } from "@/components/views/samuel-dashboard-view";
+import { isMiguelProfile, isSamuelProfile } from "@/lib/designer-identity";
 import { DirectorView } from "@/components/views/director-view";
 import { AdminCommunityCalendarView } from "@/components/views/admin-community-calendar-view";
 import { AdminPlanningView } from "@/components/views/admin-planning-view";
@@ -38,6 +42,8 @@ export default function Home() {
   const [authLoading, setAuthLoading] = useState(true);
 
   const [activeNav, setActiveNav] = useState<string>("dashboard");
+  const [planDate, setPlanDate] = useState<string | null>(null); // día con el que se abre el plan continuo
+  const [navOpen, setNavOpen] = useState(false); // cajón del menú en pantallas pequeñas
   const [currentTab, setCurrentTab] = useState<"grafo" | "cuadricula">("grafo");
   const [isAddingPerson, setIsAddingPerson] = useState(false);
   const [selectedProfilePerson, setSelectedProfilePerson] = useState<Person | null>(null);
@@ -92,6 +98,10 @@ export default function Home() {
         setActiveNav("organigrama");
       }
       setAuthLoading(false);
+    }).catch((err) => {
+      // Sin esto, un fallo de red dejaba la app en la pantalla de carga para siempre
+      console.error("No se pudo cargar el perfil:", err);
+      if (active) router.replace("/login");
     });
 
     const { data: listener } = supabase?.auth.onAuthStateChange((event) => {
@@ -137,6 +147,8 @@ export default function Home() {
   };
 
   const handleSelectNav = (navId: string) => {
+    setNavOpen(false);
+    setPlanDate(null);
     setActiveNav(navId);
     setIsAddingPerson(false);
     setSelectedProfilePerson(null);
@@ -177,6 +189,9 @@ export default function Home() {
   return (
     <PersonPanelProvider>
       <div className="h-screen w-screen flex overflow-hidden relative">
+        {/* Pantallas pequeñas: el menú es un cajón que se abre con el botón de la barra superior */}
+        {navOpen && <div className="md:hidden fixed inset-0 z-40 bg-black/50" onClick={() => setNavOpen(false)} aria-hidden />}
+        <div className={`fixed inset-y-0 left-0 z-50 transition-transform duration-200 md:static md:z-auto md:translate-x-0 ${navOpen ? "translate-x-0" : "-translate-x-full"}`}>
         <Sidebar
           activeNav={activeNav}
           onSelectNav={handleSelectNav}
@@ -186,8 +201,15 @@ export default function Home() {
           activeProjectName={activeProjectName}
           onSelectProjectName={(proj) => setActiveProjectName(proj)}
         />
+        </div>
 
-        <main className="flex-1 flex flex-col min-w-0 bg-bg overflow-y-auto">
+        <main className={`flex-1 flex flex-col min-w-0 bg-bg overflow-y-auto ${currentRoleView === "designer" && isSamuelProfile(profile) ? "samuel-theme" : ""} ${currentRoleView === "designer" && isMiguelProfile(profile) ? "miguel-theme" : ""}`}>
+          <div className="md:hidden shrink-0 h-12 px-3 flex items-center gap-3 bg-surface border-b border-[var(--border)]">
+            <button type="button" onClick={() => setNavOpen(true)} aria-label="Abrir menú" className="w-9 h-9 rounded-lg flex items-center justify-center text-text-primary hover:bg-surface-2 cursor-pointer">
+              <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
+            </button>
+            <span className="text-[13px] font-bold text-text-primary">Cart</span>
+          </div>
           <AnimatePresence mode="wait">
           <motion.div
             key={`${currentRoleView}-${activeNav}-${selectedProfilePerson?.id ?? ""}-${isAddingPerson}-${selectedProjectDetail?.id ?? ""}`}
@@ -212,10 +234,17 @@ export default function Home() {
                   setActiveNav("novedad_nueva");
                 }}
               />
+            ) : activeNav === "resumen_semanal" ? (
+              <div className="flex-1 min-w-0 overflow-y-auto pb-12">
+                <div className="px-5 lg:px-7 pt-6 w-full max-w-[1500px] mx-auto">
+                  <LizzWeeklyReport initialDate={new Date()} checkerName={profile.name || "Lizz"} />
+                </div>
+              </div>
             ) : activeNav === "dashboard" ? (
-              <CommunityDashboardView
-                cmName={profile.name ? profile.name.split(" ")[0] : "Lizz"}
-                onGoToDailyView={() => setActiveNav("diario_hoy")}
+              <LizzHomeView
+                name={profile.name || "Lizz"}
+                streakId={`cm:${profile.id ?? "lizz"}`}
+                onGoToInbox={() => setActiveNav("diario_hoy")}
               />
             ) : (
               <CommunityDailyView
@@ -253,8 +282,15 @@ export default function Home() {
                 setActiveNav("novedad_nueva");
               }}
             />
+          ) : currentRoleView === "designer" && activeNav === "dashboard" && isSamuelProfile(profile) ? (
+            /* Inicio (dashboard) solo para Samuel */
+            <SamuelDashboardView name={profile.name || "Samuel"} onGoToPlan={(date) => { setPlanDate(date ?? null); setActiveNav("plan_continuo"); }} />
+          ) : currentRoleView === "designer" && activeNav === "dashboard" && isMiguelProfile(profile) ? (
+            /* Inicio (dashboard) solo para Miguel */
+            <MiguelDashboardView name={profile.name || "Miguel"} onGoToPlan={(date) => { setPlanDate(date ?? null); setActiveNav("plan_continuo"); }} />
           ) : currentRoleView === "designer" ? (
             <DesignerDailyView
+              initialDate={planDate ?? undefined}
               designerName={profile.name || "Diseñador"}
               designerEmail={profile.email}
               designerId={profile.id || profile.name?.toLowerCase().replace(/\s+/g, "-") || "designer"}

@@ -44,9 +44,11 @@ function InstagramIcon({ className = "w-5 h-5" }: { className?: string }) {
 import { useEffect, useState } from "react";
 import { useTheme } from "@/lib/use-theme";
 import { CartLogo } from "@/components/cart-logo";
-import { Flame, Palette } from "lucide-react";
+import { BarChart3, Flame, Palette } from "lucide-react";
 import { getDailyCommunityLog, getDailyDesignLog, getDailyVideoLog } from "@/lib/supabase";
 import { countPending } from "@/lib/novedades-db";
+import { isMiguelProfile, isSamuelProfile } from "@/lib/designer-identity";
+import { Plant } from "@/components/plant-decor";
 import type { Profile } from "@/lib/types";
 
 const NAV = [
@@ -99,7 +101,7 @@ function PlanningReadNav({ activeNav, onSelectNav }: { activeNav: string; onSele
 }
 
 /** Sección "Mis novedades" para los integrantes que reportan (diseñadores y community manager). */
-function NovedadesNav({ activeNav, onSelectNav }: { activeNav: string; onSelectNav?: (id: string) => void }) {
+function NovedadesNav({ activeNav, onSelectNav, green = false }: { activeNav: string; onSelectNav?: (id: string) => void; green?: boolean }) {
   const items = [
     { id: "novedad_nueva", icon: CalendarPlus, label: "Reportar novedad" },
     { id: "novedad_historial", icon: History, label: "Mi historial" },
@@ -112,10 +114,10 @@ function NovedadesNav({ activeNav, onSelectNav }: { activeNav: string; onSelectN
           key={id}
           onClick={() => onSelectNav?.(id)}
           className={`h-10 rounded-[10px] flex items-center gap-3 px-3 text-left transition cursor-pointer ${
-            activeNav === id ? "bg-violet-500/15 text-violet-700 dark:text-violet-300 font-bold shadow-xs" : "text-text-secondary font-medium hover:bg-surface-2"
+            activeNav === id ? (green ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold shadow-xs" : "bg-violet-500/15 text-violet-700 dark:text-violet-300 font-bold shadow-xs") : "text-text-secondary font-medium hover:bg-surface-2"
           }`}
         >
-          <Icon className="w-[18px] h-[18px] text-violet-500" />
+          <Icon className={`w-[18px] h-[18px] ${green ? "text-emerald-500" : "text-violet-500"}`} />
           <span className="text-[13px] flex-1">{label}</span>
         </button>
       ))}
@@ -345,6 +347,19 @@ export function Sidebar({
             </span>
           </button>
 
+          {/* Resumen semanal (informe para dirección) */}
+          <button
+            onClick={() => onSelectNav?.("resumen_semanal")}
+            className={`h-10 rounded-[10px] flex items-center gap-3 px-3 text-left transition cursor-pointer ${
+              activeNav === "resumen_semanal"
+                ? "bg-accent-soft text-text-primary font-bold shadow-xs"
+                : "text-text-secondary font-medium hover:bg-surface-2"
+            }`}
+          >
+            <BarChart3 className="w-[18px] h-[18px] text-pink-500" />
+            <span className="text-[13px] flex-1">Resumen semanal</span>
+          </button>
+
           <NovedadesNav activeNav={activeNav} onSelectNav={onSelectNav} />
         </div>
       ) : isDesigner ? (
@@ -352,6 +367,21 @@ export function Sidebar({
           <div className="text-[10px] font-bold text-text-tertiary tracking-widest mb-2">
             VISTAS
           </div>
+
+          {/* Inicio (dashboard): Samuel y Miguel */}
+          {(isSamuelProfile(profile) || isMiguelProfile(profile)) && (
+            <button
+              onClick={() => onSelectNav?.("dashboard")}
+              className={`h-10 rounded-[10px] flex items-center gap-3 px-3 text-left transition cursor-pointer ${
+                activeNav === "dashboard"
+                  ? "bg-accent-soft text-text-primary font-bold shadow-xs"
+                  : "text-text-secondary font-medium hover:bg-surface-2"
+              }`}
+            >
+              <LayoutDashboard className={`w-[18px] h-[18px] ${isMiguelProfile(profile) ? "text-orange-500" : "text-emerald-500"}`} />
+              <span className="text-[13px] flex-1">Inicio</span>
+            </button>
+          )}
 
           {/* Plan continuo */}
           <button
@@ -363,15 +393,15 @@ export function Sidebar({
             }`}
           >
             <div className="flex items-center gap-3">
-              <Flame className="w-[18px] h-[18px] text-amber-500" />
+              <Flame className={`w-[18px] h-[18px] ${isSamuelProfile(profile) ? "text-emerald-500" : "text-amber-500"}`} />
               <span className="text-[13px]">Plan continuo</span>
             </div>
-            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100/80 text-amber-700 border border-amber-200/50">
+            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${isSamuelProfile(profile) ? "bg-emerald-100/80 text-emerald-700 border-emerald-200/50" : "bg-amber-100/80 text-amber-700 border-amber-200/50"}`}>
               {designerTodayCount}/6
             </span>
           </button>
 
-          <NovedadesNav activeNav={activeNav} onSelectNav={onSelectNav} />
+          <NovedadesNav activeNav={activeNav} onSelectNav={onSelectNav} green={isSamuelProfile(profile)} />
         </div>
       ) : isAudiovisual ? (
         <div className="flex flex-col gap-1 flex-1">
@@ -518,6 +548,14 @@ export function Sidebar({
               );
             })}
           </div>
+        </div>
+      )}
+
+      {/* Plantas decorativas (solo Samuel) */}
+      {isDesigner && isSamuelProfile(profile) && (
+        <div className="relative h-[84px] shrink-0 -mt-3 pointer-events-none" aria-hidden>
+          <Plant w={52} rotate={-14} flip className="left-[78px] top-[18px]" />
+          <Plant w={62} rotate={6} className="left-[34px] top-[2px]" />
         </div>
       )}
 

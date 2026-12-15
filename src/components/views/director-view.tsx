@@ -28,6 +28,7 @@ import type { DailyDesignLog } from "@/lib/types"
 import { getWeeklyAllDesignLogs } from "@/lib/supabase"
 import { ExtraContentReview } from "@/components/extra-content-review"
 import { SocialPublishStatus } from "@/components/social-publish-status"
+import { LizzWeeklyReport } from "@/components/views/lizz-weekly-report"
 
 interface DirectorViewProps {
   directorName?: string
@@ -110,10 +111,10 @@ const SAMUEL_PLAN: Record<number, { clTheme: string; isCreativo: boolean; cl: { 
     ],
   },
   5: {
-    clTheme: "Creativo libre",
+    clTheme: "Gala",
     isCreativo: false,
     cl: [
-      { key: "clHistorias", title: "Orgánico libre", hint: "Creativo story CL" },
+      { key: "clHistorias", title: "Orgánico gala", hint: "Gala · story editorial" },
       { key: "clMovimiento", title: "Carrusel", hint: "5–7 slides de producto" },
       { key: "clPost", title: "Testimonio", hint: "Review cliente feed" },
       { key: "clHistoriaProducto", title: "Historia producto", hint: "Historia producto CL" },
@@ -184,11 +185,11 @@ const MIGUEL_PLAN: Record<number, { clTheme: string; isCreativo: boolean; cl: { 
     ],
   },
   5: {
-    clTheme: "Creativo",
+    clTheme: "Gala",
     isCreativo: true,
     cl: [
-      { key: "clHistorias", title: "Orgánico", hint: "Creativo libre · story CL" },
-      { key: "clMovimiento", title: "Creativo", hint: "Video creativo CL · Viernes" },
+      { key: "clHistorias", title: "Orgánico gala", hint: "Gala · story editorial" },
+      { key: "clMovimiento", title: "Creativo", hint: "Video creativo de gala CL" },
       { key: "clPost", title: "Post", hint: "Publicación feed" },
       { key: "clHistoriaProducto", title: "Historia producto", hint: "Historia producto CL" },
     ],
@@ -1072,6 +1073,16 @@ export function DirectorView({
       {/* ======================================================== */}
       {/* 4B. CONTENIDO ADICIONAL (EXTRAORDINARIO), SEPARADO DEL PLAN */}
       {/* ======================================================== */}
+      {/* Publicado real que registra Lizz: mismo informe y misma fuente que su "Resumen semanal" (solo lectura) */}
+      <section className="mt-8 flex flex-col gap-3">
+        <div>
+          <h2 className="text-[16px] font-bold text-text-primary leading-tight">Publicado en redes · registro de Lizz</h2>
+          <p className="text-[12px] text-text-secondary mt-0.5">
+            Cantidades reales que Lizz registra por marca y formato. Se actualiza en vivo cuando ella guarda.
+          </p>
+        </div>
+        <LizzWeeklyReport key={formatDate(currentWeekMonday)} initialDate={currentWeekMonday} />
+      </section>
       <div className="mt-8">
         <SocialPublishStatus weekDates={weekDays.map(w => w.iso)} />
       </div>

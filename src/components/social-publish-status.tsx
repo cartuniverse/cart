@@ -34,6 +34,16 @@ export function SocialPublishStatus({ weekDates }: { weekDates: string[] }) {
 
   useEffect(() => {
     load();
+    const h = () => load();
+    const onVisible = () => document.visibilityState === "visible" && load();
+    window.addEventListener("publish_checks_updated", h);
+    window.addEventListener("daily_log_updated", h);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("publish_checks_updated", h);
+      window.removeEventListener("daily_log_updated", h);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [load]);
 
   const pieces = useMemo(() => buildPieces(logs, extras), [logs, extras]);

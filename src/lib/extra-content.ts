@@ -8,7 +8,6 @@ export const EXTRA_PROJECTS = ["Casa Luifer", "Montana"] as const;
 
 export const EXTRA_FORMATS: Record<ExtraRole, { key: string; label: string }[]> = {
   disenador_ai: [
-    { key: "historia_organica", label: "Historia orgánica" },
     { key: "historia_producto", label: "Historia de producto" },
     { key: "historia_interactiva", label: "Historia interactiva" },
     { key: "carrusel", label: "Carrusel" },
@@ -18,7 +17,7 @@ export const EXTRA_FORMATS: Record<ExtraRole, { key: string; label: string }[]> 
     { key: "otro", label: "Otro formato" },
   ],
   community_manager: [
-    { key: "historia_organica", label: "Historia orgánica (video)" },
+    { key: "historia_organica", label: "Historia video orgánico (repost)" },
     { key: "historia_producto", label: "Historia de producto (foto)" },
     { key: "historia_interactiva", label: "Historia interactiva" },
     { key: "feed_organico", label: "Video orgánico (feed)" },

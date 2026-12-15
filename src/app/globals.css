@@ -153,3 +153,63 @@ body {
   from { opacity: 0; transform: translateX(40px); }
   to { opacity: 1; transform: translateX(0); }
 }
+
+/* ── Dashboard de Samuel: entrada escalonada y hover de KPIs ── */
+@keyframes sd-rise {
+  from { opacity: 0; transform: translateY(22px) scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+.sd-in { animation: sd-rise 0.6s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+.sd-kpi { transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.3s ease; will-change: transform; }
+.sd-kpi:hover { transform: translateY(-8px) rotate(-2deg) scale(1.04); box-shadow: 0 18px 36px -12px rgba(16, 185, 129, 0.35); }
+.sd-kpi:nth-child(even):hover { transform: translateY(-8px) rotate(2deg) scale(1.04); }
+.sd-kpi:hover .sd-kpi-icon { animation: sd-wiggle 0.6s ease; }
+@keyframes sd-wiggle {
+  0%, 100% { transform: rotate(0); }
+  25% { transform: rotate(-14deg) scale(1.15); }
+  60% { transform: rotate(10deg) scale(1.15); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sd-in { animation: none; opacity: 1; }
+  .sd-kpi, .sd-kpi:hover, .sd-kpi:hover .sd-kpi-icon { transition: none; animation: none; transform: none; }
+}
+
+/* ─── Vistas de Samuel: botones en verde pastel (paleta de su dashboard) ─── */
+.samuel-theme button:is(
+  [class*="bg-[#111113]"], [class*="bg-black"], [class*="bg-violet-"], [class*="bg-indigo-"],
+  [class*="bg-blue-"], [class*="bg-[#4f46e5]"], [class*="bg-[#4F46E5]"], [class*="bg-[#EEF0FF]"]
+):not(:disabled) {
+  background-color: #D1FAE5 !important;
+  color: #047857 !important;
+  border-color: #A7F3D0 !important;
+}
+.samuel-theme button:is(
+  [class*="bg-[#111113]"], [class*="bg-black"], [class*="bg-violet-"], [class*="bg-indigo-"],
+  [class*="bg-blue-"], [class*="bg-[#4f46e5]"], [class*="bg-[#4F46E5]"], [class*="bg-[#EEF0FF]"]
+):not(:disabled):hover {
+  background-color: #A7F3D0 !important;
+}
+.samuel-theme button:is([class*="bg-[#111113]"], [class*="bg-black"], [class*="bg-violet-"], [class*="bg-indigo-"], [class*="bg-blue-"], [class*="bg-[#EEF0FF]"]) svg {
+  color: inherit;
+}
+.dark .samuel-theme button:is(
+  [class*="bg-[#111113]"], [class*="bg-black"], [class*="bg-violet-"], [class*="bg-indigo-"],
+  [class*="bg-blue-"], [class*="bg-[#4f46e5]"], [class*="bg-[#4F46E5]"], [class*="bg-[#EEF0FF]"]
+):not(:disabled) {
+  background-color: rgb(16 185 129 / 0.18) !important;
+  color: #6EE7B7 !important;
+}
+
+/* ─── Plan continuo (Samuel, Miguel…): hover de botones dentro de cada formato ─── */
+.plan-card button:not(:disabled) { transition: transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.2s ease, background-color 0.2s ease; }
+.plan-card button:not(:disabled):hover { transform: translateY(-2px) scale(1.06); box-shadow: 0 8px 18px -8px rgba(16, 185, 129, 0.45); }
+.plan-card button:not(:disabled):active { transform: scale(0.94); }
+/* El botón de zoom de la captura no debe moverse */
+.plan-card button.cursor-zoom-in:hover { transform: none; box-shadow: none; }
+@media (prefers-reduced-motion: reduce) {
+  .plan-card button, .plan-card button:hover { transition: none; transform: none; }
+}
+
+/* ─── Vistas de Miguel: todos los hovers en naranja ─── */
+.miguel-theme .sd-kpi:hover { box-shadow: 0 18px 36px -12px rgba(234, 122, 58, 0.4); }
+.miguel-theme .plan-card button:not(:disabled):hover { box-shadow: 0 8px 18px -8px rgba(234, 122, 58, 0.5); }

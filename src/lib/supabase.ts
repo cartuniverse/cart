@@ -859,6 +859,9 @@ export async function getDailyCommunityLog(
       .eq("date", date)
       .eq("project_name", projectName)
       .in("cm_id", possibleIds)
+      // Si hay filas bajo varios ids antiguos, gana la más reciente (maybeSingle fallaba con 2 filas)
+      .order("updated_at", { ascending: false })
+      .limit(1)
       .maybeSingle();
 
     if (error) {
@@ -991,7 +994,9 @@ export async function saveDailyCommunityLog(
 export async function getWeeklyCommunityLogs(
   weekDates: string[],
   projectName = "Casa Luifer",
-  cmId = "lizz"
+  cmId = "lizz",
+  /** Si es true y la base falla, lanza en vez de devolver la copia local (para informes). */
+  strict = false
 ): Promise<Record<string, DailyCommunityLog>> {
   const result: Record<string, DailyCommunityLog> = {};
   const possibleIds = resolveCmIds(cmId);
@@ -1026,10 +1031,14 @@ export async function getWeeklyCommunityLogs(
       if (error?.message) {
         console.warn("Notice: getWeeklyCommunityLogs fallback to local storage:", error.message);
       }
+      if (strict) throw new SaveError(`No se pudo cargar el registro de Lizz: ${describeDbError(error)}`, error);
       return result;
     }
 
     if (data) {
+      // La base manda: si respondió bien, se descarta lo sembrado desde localStorage
+      // (evita mostrar números viejos de otro navegador o días borrados).
+      for (const k of Object.keys(result)) delete result[k];
       data.forEach((d: any) => {
         const item: DailyCommunityLog = {
           id: d.id,
@@ -1060,6 +1069,7 @@ export async function getWeeklyCommunityLogs(
     }
   } catch (err) {
     console.error("Error in getWeeklyCommunityLogs:", err);
+    if (strict) throw err instanceof Error ? err : new SaveError("No se pudo cargar el registro de Lizz.");
   }
 
   return result;
@@ -1192,6 +1202,8 @@ export async function getDailyDesignLog(
       .select("*")
       .eq("date", date)
       .in("designer_id", aliases)
+      .order("updated_at", { ascending: false })
+      .limit(1)
       .maybeSingle();
 
     if (error) {
@@ -1356,6 +1368,41 @@ export async function uploadDesignCapture(
     console.error("Error in uploadDesignCapture:", err);
     return null;
   }
+}
+
+/** Todo el historial de seguimiento del plan continuo de Samuel y Miguel (un registro por persona y día). */
+export async function getAllDesignerLogs(): Promise<(DailyDesignLog & { person: "samuel" | "miguel" })[]> {
+  if (!supabase) return [];
+  const { data, error } = await supabase.from("daily_design_logs").select("*").order("date", { ascending: false });
+  if (error) {
+    console.error("Error fetching all designer logs:", error);
+    return [];
+  }
+  const samuel = resolveDesignerAliases(SAMUEL_UUID);
+  const miguel = resolveDesignerAliases(MIGUEL_UUID);
+  const byKey = new Map<string, DailyDesignLog & { person: "samuel" | "miguel" }>();
+  for (const d of data ?? []) {
+    const id = String(d.designer_id ?? "");
+    // Registros antiguos guardados con el id por defecto "daniela-s" pero a nombre del diseñador: se cuentan por nombre
+    const name = String(d.designer_name ?? "").toLowerCase();
+    const person = samuel.includes(id) || name.startsWith("samuel") ? "samuel" : miguel.includes(id) || name.startsWith("miguel") ? "miguel" : null;
+    if (!person) continue;
+    const log = {
+      id: d.id, date: d.date, designerId: d.designer_id, designerName: d.designer_name, person,
+      formatClHistorias: d.format_cl_historias ?? 0, formatClMovimiento: d.format_cl_movimiento ?? 0,
+      formatClPost: d.format_cl_post ?? 0, formatClHistoriaProducto: d.format_cl_historia_producto ?? 0,
+      formatClHistoriaInteractiva: d.format_cl_historia_interactiva ?? 0,
+      formatMtHistorias: d.format_mt_historias ?? 0, formatMtCarruseles: d.format_mt_carruseles ?? 0,
+      notesClHistorias: d.notes_cl_historias || "", notesClMovimiento: d.notes_cl_movimiento || "",
+      notesClPost: d.notes_cl_post || "", notesClHistoriaProducto: d.notes_cl_historia_producto || "",
+      notesClHistoriaInteractiva: d.notes_cl_historia_interactiva || "", notesMtHistorias: d.notes_mt_historias || "",
+      notesMtCarruseles: d.notes_mt_carruseles || "", updatedAt: d.updated_at,
+    } as DailyDesignLog & { person: "samuel" | "miguel" };
+    const k = person + "|" + d.date;
+    const prev = byKey.get(k);
+    if (!prev || (log.updatedAt ?? "") >= (prev.updatedAt ?? "")) byKey.set(k, log);
+  }
+  return [...byKey.values()];
 }
 
 export async function getWeeklyAllDesignLogs(
@@ -2050,4 +2097,25 @@ export async function setPublishCheck(input: Omit<PublishCheck, "checkedAt">): P
     checkedBy: data.checked_by ?? null,
     checkedAt: data.checked_at,
   };
+}
+
+// ─── Racha de días del diseñador (tabla designer_streaks) ────────────────────
+export type DesignerStreak = { current: number; best: number; lastCompleteDate: string | null };
+
+/** Racha guardada. Devuelve null si la tabla aún no existe (el dashboard sigue funcionando con el cálculo local). */
+export async function getDesignerStreak(designerId: string): Promise<DesignerStreak | null> {
+  if (!supabase) return null;
+  const { data, error } = await supabase.from("designer_streaks").select("*").eq("designer_id", designerId).maybeSingle();
+  if (error || !data) return null;
+  return { current: data.current_streak ?? 0, best: data.best_streak ?? 0, lastCompleteDate: data.last_complete_date ?? null };
+}
+
+export async function saveDesignerStreak(designerId: string, designerName: string, s: DesignerStreak): Promise<boolean> {
+  if (!supabase) return false;
+  const { error } = await supabase.from("designer_streaks").upsert(
+    { designer_id: designerId, designer_name: designerName, current_streak: s.current, best_streak: s.best, last_complete_date: s.lastCompleteDate, updated_at: new Date().toISOString() },
+    { onConflict: "designer_id" },
+  );
+  if (error) console.warn("designer_streaks:", error.message);
+  return !error;
 }

@@ -22,13 +22,15 @@ type Props = {
   role: ExtraRole;
   ownerId: string;
   ownerName: string;
+  /** Clases del botón (por defecto, el estilo compacto del encabezado). */
+  className?: string;
 };
 
 /**
  * Botón visible "Registrar contenido adicional" + modal con formulario e historial de la semana.
  * El contenido adicional queda en una tabla aparte (auditable) y lo revisa el director.
  */
-export function ExtraContentButton({ role, ownerId, ownerName }: Props) {
+export function ExtraContentButton({ role, ownerId, ownerName, className }: Props) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<"nuevo" | "historial">("nuevo");
   const [items, setItems] = useState<ExtraContentItem[]>([]);
@@ -62,7 +64,7 @@ export function ExtraContentButton({ role, ownerId, ownerName }: Props) {
           setTab("nuevo");
           setOpen(true);
         }}
-        className="h-9 px-3.5 rounded-xl bg-surface-2 hover:bg-border/60 text-text-primary border border-[var(--border)] text-[12px] font-bold flex items-center gap-1.5 shadow-xs transition cursor-pointer whitespace-nowrap"
+        className={className ?? "h-9 px-3.5 rounded-xl bg-surface-2 hover:bg-border/60 text-text-primary border border-[var(--border)] text-[12px] font-bold flex items-center gap-1.5 shadow-xs transition cursor-pointer whitespace-nowrap"}
         title="Registrar contenido fuera del plan ordinario de la semana"
       >
         <Sparkles className="w-3.5 h-3.5" />
