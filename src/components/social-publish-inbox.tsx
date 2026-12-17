@@ -34,6 +34,8 @@ export type Piece = {
   count: number;
   urls: string[];
   extra: boolean;
+  /** Contenido atrasado: día original del plan (date = día en que se entregó). */
+  lateFrom?: string;
 };
 
 const BRAND_NAME: Record<Brand, string> = { CL: "Casa Luifer", MT: "Montana" };
@@ -72,7 +74,13 @@ export function extraCategory(formatKey: string, formatLabel: string): "historia
 
 const brandOf = (projectName: string): Brand => (/montana/i.test(projectName) ? "MT" : "CL");
 
-/** Piezas (plan + adicional) de Samuel y Miguel a partir de sus registros. */
+function lateDayLabel(iso: string): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return `${["dom", "lun", "mar", "mié", "jue", "vie", "sáb"][dt.getUTCDay()]} ${d}`;
+}
+
+/** Piezas (plan + adicional + atrasado) de Samuel y Miguel a partir de sus registros. */
 export function buildPieces(logs: DailyDesignLog[], extras: ExtraContentItem[]): Piece[] {
   const out: Piece[] = [];
   for (const log of logs) {
@@ -84,9 +92,11 @@ export function buildPieces(logs: DailyDesignLog[], extras: ExtraContentItem[]):
       const count = Number(log[f.count] ?? 0);
       if (count <= 0) continue;
       const url = String(log[f.note] ?? "");
-      const label = planLabel(ownerId, log.date, f.key, f.fallback);
+      // Contenido atrasado: se titula con el plan del día original y se entrega (y publica) el día de entrega
+      const planDay = log.lateFrom ?? log.date;
+      const label = planLabel(ownerId, planDay, f.key, f.fallback) + (log.lateFrom ? ` · atrasado del ${lateDayLabel(log.lateFrom)}` : "");
       out.push({
-        key: planItemKey(log.date, ownerId, f.key),
+        key: log.lateFrom ? `late|${log.date}|${ownerId}|${f.key}` : planItemKey(log.date, ownerId, f.key),
         type: "plan",
         date: log.date,
         brand: f.brand,
@@ -98,6 +108,7 @@ export function buildPieces(logs: DailyDesignLog[], extras: ExtraContentItem[]):
         count,
         urls: isValidEvidenceUrl(url) ? [url] : [],
         extra: false,
+        lateFrom: log.lateFrom,
       });
     }
   }
@@ -156,7 +167,7 @@ export function DesignerPieces({
     setLoading(true);
     setLoadError(null);
     try {
-      const [l, e, c] = await Promise.all([getWeeklyAllDesignLogs([date]), getExtraContent({ dates: [date] }), getPublishChecks([date])]);
+      const [l, e, c] = await Promise.all([getWeeklyAllDesignLogs([date], { includeLate: true }), getExtraContent({ dates: [date] }), getPublishChecks([date])]);
       if (id !== reqId.current) return;
       setLogs(l);
       setExtras(e);
@@ -397,7 +408,7 @@ export function LizzInbox({
     setLoading(true);
     setError(null);
     try {
-      const [l, e, c] = await Promise.all([getWeeklyAllDesignLogs([date]), getExtraContent({ dates: [date] }), getPublishChecks([date])]);
+      const [l, e, c] = await Promise.all([getWeeklyAllDesignLogs([date], { includeLate: true }), getExtraContent({ dates: [date] }), getPublishChecks([date])]);
       if (id !== reqId.current) return;
       setLogs(l);
       setExtras(e);

@@ -39,6 +39,7 @@ export function isVideoTitle(title: string) {
 // ─── Hero del día ────────────────────────────────────────────────────────────
 export type DayStatus =
   | { kind: "future" }
+  | { kind: "closed" }
   | { kind: "missing"; n: number }
   | { kind: "unsaved" }
   | { kind: "saved"; at?: string }
@@ -64,6 +65,8 @@ export function DayHero({
   const pill =
     status.kind === "future"
       ? { text: "Día futuro · solo lectura", cls: "bg-white/90 text-slate-600" }
+      : status.kind === "closed"
+      ? { text: "Cerrado a las 6:00 p. m. · tardanza", cls: "bg-red-100 text-red-700" }
       : status.kind === "missing"
       ? { text: `Faltan ${status.n} ${status.n === 1 ? "captura" : "capturas"} · no se guardó`, cls: "bg-rose-100 text-rose-700" }
       : status.kind === "unsaved"
@@ -106,8 +109,14 @@ export function DayHero({
 
 // ─── Tarjeta de pieza ────────────────────────────────────────────────────────
 export function PieceCard({
-  formatKey, brand, title, hint, count, note, designerId, date, readOnly, showMissing, onDelta, onNote,
+  formatKey, brand, title, hint, count, note, designerId, date, readOnly, showMissing, onDelta, onNote, locked = false, lockedHint, tone,
 }: {
+  /** Cerrado por la regla de las 6:00 p. m.: candado rojo en lo que no se entregó. */
+  locked?: boolean;
+  /** Texto bajo el candado (por defecto: entrégalo mañana como atrasado). */
+  lockedHint?: string;
+  /** "late" = tarjeta de contenido atrasado. */
+  tone?: "late";
   formatKey: string;
   brand: BrandKey;
   title: string;
@@ -136,7 +145,8 @@ export function PieceCard({
   const hasImage = isValidEvidenceUrl(note); // solo cuenta una URL guardada en el servidor (req. 4.4)
   const missing = showMissing && count > 0 && !hasImage;
   const done = count >= 1 && hasImage;
-  const futureEmpty = readOnly && !hasImage && count === 0;
+  const futureEmpty = readOnly && !locked && !hasImage && count === 0;
+  const lockedEmpty = locked && !hasImage;
 
   async function upload(file: File) {
     if (readOnly) return;
@@ -178,8 +188,10 @@ export function PieceCard({
     <div
       tabIndex={readOnly ? -1 : 0}
       onPaste={onPaste}
-      className={`sd-kpi plan-card flex w-full flex-col gap-3 rounded-[24px] bg-surface p-[18px] shadow-[0_4px_20px_#1111130A] outline-none ${
-        missing ? "border-2 border-[#F87171]" : "border-2 border-transparent focus-visible:border-indigo-300"
+      className={`sd-kpi plan-card flex w-full flex-col gap-3 rounded-[24px] p-[18px] shadow-[0_4px_20px_#1111130A] outline-none transition hover:-translate-y-0.5 hover:shadow-[0_10px_28px_#11111314] ${
+        tone === "late" ? "bg-amber-50/60 dark:bg-amber-500/5" : "bg-surface"
+      } ${
+        missing ? "border-2 border-[#F87171]" : lockedEmpty ? "border-2 border-red-200 dark:border-red-500/30" : tone === "late" ? "border-2 border-amber-200 dark:border-amber-500/30" : "border-2 border-transparent focus-visible:border-indigo-300"
       } ${futureEmpty ? "opacity-70" : ""}`}
     >
       <div className="flex items-center gap-2">
@@ -253,6 +265,24 @@ export function PieceCard({
               </div>
             )}
           </div>
+        ) : lockedEmpty ? (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.94 }}
+            animate={{ opacity: 1, scale: 1 }}
+            className="flex-1 rounded-2xl border border-dashed border-red-300 dark:border-red-500/40 bg-red-50 dark:bg-red-500/10 flex flex-col items-center justify-center gap-1.5 p-3 text-center"
+            title="Después de las 6:00 p. m. no se puede adjuntar contenido del día"
+          >
+            <motion.span
+              initial={{ rotate: -12 }}
+              animate={{ rotate: [-12, 10, -6, 0] }}
+              transition={{ duration: 0.6 }}
+              className="w-10 h-10 rounded-full bg-red-500 text-white grid place-items-center shadow-md shadow-red-500/30"
+            >
+              <Lock className="w-[18px] h-[18px]" />
+            </motion.span>
+            <span className="text-[12px] font-bold text-red-700 dark:text-red-300 leading-tight">No se puede adjuntar por tardanza</span>
+            <span className="text-[10.5px] text-red-600/80 dark:text-red-300/80 leading-tight">{lockedHint ?? "Cerró a las 6:00 p. m. · entrégalo el siguiente día hábil como atrasado"}</span>
+          </motion.div>
         ) : futureEmpty ? (
           <div className="flex-1 rounded-2xl border border-dashed border-[var(--border)] flex flex-col items-center justify-center gap-1 text-text-tertiary text-[11.5px]">
             <Lock className="w-4 h-4" /> Día futuro

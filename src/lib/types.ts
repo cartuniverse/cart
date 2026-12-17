@@ -135,6 +135,8 @@ export type DailyDesignLog = {
   notesMtHistorias: string;
   notesMtCarruseles: string;
   updatedAt?: string;
+  /** Solo en contenido atrasado: día original del plan (date = día en que se entregó y publica Lizz). */
+  lateFrom?: string;
 };
 
 export const PHASE_COLORS: Record<

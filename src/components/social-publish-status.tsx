@@ -21,7 +21,7 @@ export function SocialPublishStatus({ weekDates }: { weekDates: string[] }) {
     setError(null);
     try {
       const dates = weekKey.split(",");
-      const [l, e, c] = await Promise.all([getWeeklyAllDesignLogs(dates), getExtraContent({ dates }), getPublishChecks(dates)]);
+      const [l, e, c] = await Promise.all([getWeeklyAllDesignLogs(dates, { includeLate: true }), getExtraContent({ dates }), getPublishChecks(dates)]);
       setLogs(l);
       setExtras(e);
       setChecks(c);

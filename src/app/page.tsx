@@ -28,6 +28,7 @@ import { DirectorView } from "@/components/views/director-view";
 import { AdminCommunityCalendarView } from "@/components/views/admin-community-calendar-view";
 import { AdminPlanningView } from "@/components/views/admin-planning-view";
 import { AdminTeamCalendarView } from "@/components/views/admin-team-calendar-view";
+import { AdminBillingView } from "@/components/views/admin-billing-view";
 import { NovedadReportView } from "@/components/views/novedad-report-view";
 import { NovedadHistoryView } from "@/components/views/novedad-history-view";
 import { getPeople, getProjects } from "@/lib/supabase";
@@ -295,6 +296,9 @@ export default function Home() {
               designerEmail={profile.email}
               designerId={profile.id || profile.name?.toLowerCase().replace(/\s+/g, "-") || "designer"}
             />
+          ) : currentRoleView === "director" && activeNav === "facturacion" ? (
+            /* Director: gestor de facturación en solo lectura */
+            <AdminBillingView profile={profile} readOnly />
           ) : currentRoleView === "director" ? (
             <DirectorView
               directorName={profile.name || "David S."}
@@ -330,6 +334,9 @@ export default function Home() {
           ) : activeNav === "calendario_equipo" ? (
             /* Admin: calendario del equipo (vacaciones, permisos, incapacidades) */
             <AdminTeamCalendarView profile={profile} />
+          ) : activeNav === "facturacion" && currentRoleView === "admin" ? (
+            /* Admin: gestor de facturación (reemplaza el Excel CUMPLIMIENTO) */
+            <AdminBillingView profile={profile} />
           ) : activeNav === "admin_dashboard_lizz" ? (
             /* Dashboard de la Community Manager para Administrador */
             <CommunityDashboardView

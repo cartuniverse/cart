@@ -21,6 +21,7 @@ import {
   CalendarDays,
   CalendarPlus,
   History,
+  Receipt,
 } from "lucide-react";
 
 // Icono SVG oficial de Instagram
@@ -461,6 +462,18 @@ export function Sidebar({
             <span className="text-[13px] flex-1">Seguimiento</span>
           </button>
 
+          <button
+            onClick={() => onSelectNav?.("facturacion")}
+            className={`h-10 rounded-[10px] flex items-center gap-3 px-3 text-left transition cursor-pointer ${
+              activeNav === "facturacion"
+                ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold shadow-xs"
+                : "text-text-secondary font-medium hover:bg-surface-2"
+            }`}
+          >
+            <Receipt className="w-[18px] h-[18px] text-emerald-500" />
+            <span className="text-[13px] flex-1">Facturación</span>
+          </button>
+
           <PlanningReadNav activeNav={activeNav} onSelectNav={onSelectNav} />
         </div>
       ) : (
@@ -516,6 +529,21 @@ export function Sidebar({
                 </button>
               );
             })}
+          </div>
+
+          {/* FINANZAS: gestor de facturación (solo administrador) */}
+          <div className="flex flex-col gap-1">
+            <div className="text-[10px] font-bold text-text-tertiary tracking-widest mb-1">FINANZAS</div>
+            <button
+              onClick={() => onSelectNav?.("facturacion")}
+              className={`h-9 rounded-[10px] flex items-center gap-3 px-3 text-left transition cursor-pointer ${activeNav === "facturacion"
+                ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold shadow-xs"
+                : "text-text-secondary font-medium hover:bg-surface-2"
+                }`}
+            >
+              <Receipt className="w-[17px] h-[17px] text-emerald-500" />
+              <span className="text-[12.5px] flex-1">Facturación</span>
+            </button>
           </div>
 
           {/* VISTAS DE EQUIPO (SOLO ADMINISTRADOR / CRIS) */}

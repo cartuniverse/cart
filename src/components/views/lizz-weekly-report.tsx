@@ -47,7 +47,7 @@ const DAY_REF_BY: Record<Proj, number> = {
 type FormatPiece = { key: string; date: string; brand: "CL" | "MT"; title: string; who: string; img?: string; published: boolean };
 
 /** Formato del informe al que corresponde una pieza de diseño, según su categoría y nombre en el plan. */
-function formatFieldOf(p: Piece): keyof DailyCommunityLog {
+export function formatFieldOf(p: Piece): keyof DailyCommunityLog {
   const t = p.label.toLowerCase();
   if (/tiktok/.test(t)) return "formatTiktok";
   if (p.category === "historias") {
@@ -145,7 +145,7 @@ export function LizzWeeklyReport({ initialDate }: { initialDate: Date; checkerNa
       const [cl, mt, dl, ex, ck, ev] = await Promise.all([
         getWeeklyCommunityLogs(dates, "Casa Luifer", "lizz", true),
         getWeeklyCommunityLogs(dates, "Montana", "lizz", true),
-        getWeeklyAllDesignLogs(dates),
+        getWeeklyAllDesignLogs(dates, { includeLate: true }),
         getExtraContent({ dates }),
         getPublishChecks(dates),
         getEvidence(dates, "valentina-c").catch(() => [] as EvidenceItem[]),

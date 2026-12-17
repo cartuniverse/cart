@@ -1,6 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { MAX_QUANTITY, MIN_DESCRIPTION, type ExtraRole, type ExtraStatus } from "./extra-content";
-import { CLOSED_DAY_MESSAGE, FUTURE_DAY_MESSAGE, currentWeekBogota, isDesignerEditableDay, isEditableDay, validateEvidenceFile } from "./evidence";
+import { CLOSED_DAY_MESSAGE, CLOSED_LATE_MESSAGE, currentWeekBogota, designerDayClosedMessage, isDesignerEditableDay, isEditableDay, prevBusinessDay, todayIsoBogota, validateEvidenceFile } from "./evidence";
 import type { Client, DailyCommunityLog, DailyDesignLog, DailyVideoLog, Person, Project, Task } from "./types";
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
@@ -1252,7 +1252,8 @@ export async function saveDailyDesignLog(
   log: Omit<DailyDesignLog, "id" | "updatedAt"> & { id?: string }
 ): Promise<DailyDesignLog> {
   // El diseñador puede guardar días anteriores, pero NUNCA fechas futuras.
-  if (!isDesignerEditableDay(log.date)) throw new SaveError(FUTURE_DAY_MESSAGE);
+  // Solo hoy y antes de las 6:00 p. m. (Bogotá); lo atrasado va por saveLateDesignLog.
+  if (!isDesignerEditableDay(log.date)) throw new SaveError(designerDayClosedMessage(log.date));
   const canonicalId = getCanonicalDesignerId(log.designerId);
   const finalId = log.id || `dlog-${log.date}-${canonicalId}`;
   const now = new Date().toISOString();
@@ -1405,9 +1406,103 @@ export async function getAllDesignerLogs(): Promise<(DailyDesignLog & { person: 
   return [...byKey.values()];
 }
 
+/* ─── Contenido atrasado (late_design_logs) ───────────────────────────────── */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const lateFromRow = (d: any): DailyDesignLog => ({
+  id: d.id,
+  date: d.delivered_date,
+  lateFrom: d.original_date,
+  designerId: d.designer_id,
+  designerName: d.designer_name,
+  formatClHistorias: d.format_cl_historias ?? 0,
+  formatClMovimiento: d.format_cl_movimiento ?? 0,
+  formatClPost: d.format_cl_post ?? 0,
+  formatClHistoriaProducto: d.format_cl_historia_producto ?? 0,
+  formatClHistoriaInteractiva: d.format_cl_historia_interactiva ?? 0,
+  formatMtHistorias: d.format_mt_historias ?? 0,
+  formatMtCarruseles: d.format_mt_carruseles ?? 0,
+  notesClHistorias: d.notes_cl_historias || "",
+  notesClMovimiento: d.notes_cl_movimiento || "",
+  notesClPost: d.notes_cl_post || "",
+  notesClHistoriaProducto: d.notes_cl_historia_producto || "",
+  notesClHistoriaInteractiva: d.notes_cl_historia_interactiva || "",
+  notesMtHistorias: d.notes_mt_historias || "",
+  notesMtCarruseles: d.notes_mt_carruseles || "",
+  updatedAt: d.updated_at,
+});
+const isMissingTableErr = (e: { code?: string; message?: string } | null) =>
+  !!e && (e.code === "42P01" || e.code === "PGRST205" || /late_design_logs/.test(e.message ?? ""));
+
+/** Contenido atrasado ENTREGADO en las fechas dadas (date = día de entrega). [] si la tabla aún no existe. */
+export async function getLateDesignLogs(deliveredDates: string[], designerId?: string): Promise<DailyDesignLog[]> {
+  if (!supabase || deliveredDates.length === 0) return [];
+  let q = supabase.from("late_design_logs").select("*").in("delivered_date", deliveredDates);
+  if (designerId) q = q.in("designer_id", resolveDesignerAliases(designerId));
+  const { data, error } = await q;
+  if (error) {
+    if (!isMissingTableErr(error)) console.error("Error fetching late design logs:", error);
+    return [];
+  }
+  return (data ?? []).map(lateFromRow);
+}
+
+/**
+ * Guarda el contenido atrasado del día hábil anterior. Solo se puede hacer HOY antes de las 6:00 p. m.
+ * y solo para el día hábil anterior (el lunes recibe lo del viernes).
+ */
+export async function saveLateDesignLog(
+  log: Omit<DailyDesignLog, "id" | "updatedAt" | "lateFrom"> & { lateFrom: string }
+): Promise<DailyDesignLog> {
+  if (!supabase) throw new SaveError("Supabase no está configurado.");
+  const today = todayIsoBogota();
+  if (log.date !== today || !isDesignerEditableDay(today)) throw new SaveError(CLOSED_LATE_MESSAGE);
+  if (log.lateFrom !== prevBusinessDay(today))
+    throw new SaveError("Solo se puede entregar como atrasado el contenido del día hábil anterior.");
+  const canonicalId = getCanonicalDesignerId(log.designerId);
+  const { data, error } = await supabase
+    .from("late_design_logs")
+    .upsert(
+      {
+        id: `late-${log.date}-${canonicalId}`,
+        delivered_date: log.date,
+        original_date: log.lateFrom,
+        designer_id: canonicalId,
+        designer_name: log.designerName,
+        format_cl_historias: log.formatClHistorias,
+        format_cl_movimiento: log.formatClMovimiento,
+        format_cl_post: log.formatClPost,
+        format_cl_historia_producto: log.formatClHistoriaProducto,
+        format_cl_historia_interactiva: log.formatClHistoriaInteractiva,
+        format_mt_historias: log.formatMtHistorias,
+        format_mt_carruseles: log.formatMtCarruseles,
+        notes_cl_historias: log.notesClHistorias || "",
+        notes_cl_movimiento: log.notesClMovimiento || "",
+        notes_cl_post: log.notesClPost || "",
+        notes_cl_historia_producto: log.notesClHistoriaProducto || "",
+        notes_cl_historia_interactiva: log.notesClHistoriaInteractiva || "",
+        notes_mt_historias: log.notesMtHistorias || "",
+        notes_mt_carruseles: log.notesMtCarruseles || "",
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "delivered_date,designer_id" }
+    )
+    .select()
+    .maybeSingle();
+  if (error || !data) {
+    if (isMissingTableErr(error)) throw new SaveError("Falta crear la tabla de contenido atrasado (sql/2026-12-15_late_design_logs.sql).");
+    throw new SaveError(describeDbError(error), error);
+  }
+  return lateFromRow(data);
+}
+
 export async function getWeeklyAllDesignLogs(
-  weekDates: string[]
+  weekDates: string[],
+  opts: { includeLate?: boolean } = {}
 ): Promise<DailyDesignLog[]> {
+  if (opts.includeLate) {
+    const [base, late] = await Promise.all([getWeeklyAllDesignLogs(weekDates), getLateDesignLogs(weekDates)]);
+    return [...base, ...late];
+  }
   if (!supabase || weekDates.length === 0) {
     if (typeof window !== "undefined") {
       const indexKey = "cart_designlog_index";
@@ -1956,7 +2051,7 @@ export async function addExtraContent(input: {
   if (!supabase) throw new SaveError("Supabase no está configurado.");
   // Diseñador AI: puede cargar días anteriores (no futuros). Community Manager: solo semana actual.
   if (input.role === "disenador_ai") {
-    if (!isDesignerEditableDay(input.date)) throw new SaveError(FUTURE_DAY_MESSAGE);
+    if (!isDesignerEditableDay(input.date)) throw new SaveError(designerDayClosedMessage(input.date));
   } else if (!isEditableDay(input.date)) throw new SaveError(CLOSED_DAY_MESSAGE);
   if (input.files.length === 0) throw new SaveError("Adjunta al menos una imagen de evidencia.");
   if (input.description.trim().length < MIN_DESCRIPTION)

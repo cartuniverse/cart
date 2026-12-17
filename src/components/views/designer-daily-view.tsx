@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { popIn, staggerContainer } from "@/lib/motion-variants";
 import { DayHero, PieceCard, WeekPanel, type BrandKey, type DayStatus, type WeekPill } from "@/components/views/designer-plan-ui";
-import { Check, ChevronLeft, ChevronRight, FilePlus2, Loader2, Lock } from "lucide-react";
+import { AlarmClock, Check, ChevronLeft, ChevronRight, FilePlus2, Loader2, Lock } from "lucide-react";
 import {
   getCanonicalDesignerId,
   getDailyDesignLog,
@@ -15,7 +15,8 @@ import {
 import type { DailyDesignLog } from "@/lib/types";
 import { EvidenceRequiredModal } from "@/components/evidence-required-modal";
 import { ExtraContentButton } from "@/components/extra-content-button";
-import { FUTURE_DAY_MESSAGE, isDesignerEditableDay, missingEvidenceKeys, todayIsoBogota } from "@/lib/evidence";
+import { CUTOFF_LABEL, PUBLISH_WINDOW_LABEL, designerDayClosedMessage, designerDayState, minutesToCutoff, missingEvidenceKeys, todayIsoBogota } from "@/lib/evidence";
+import { DesignerLateContent } from "@/components/views/designer-late-content";
 
 // ─── Tipos internos ───────────────────────────────────────────────────────────
 type FormatKey = "clHistorias" | "clMovimiento" | "clPost" | "clHistoriaProducto" | "clHistoriaInteractiva" | "mtHistorias" | "mtCarruseles";
@@ -345,8 +346,15 @@ export function DesignerDailyView({
     getMonthlyDesignLogs(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, designerId).then(setMonthLogs);
   }, [calendarMonth, designerId]);
 
-  // El diseñador puede cargar hoy y cualquier día/semana anterior; los días futuros son de solo lectura.
-  const isEditable = isDesignerEditableDay(currentISO);
+  // Regla de cierre: solo HOY y antes de las 6:00 p. m. (Bogotá). El reloj se refresca para cerrar en vivo.
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNowTick(Date.now()), 30_000);
+    return () => clearInterval(t);
+  }, []);
+  const dayState = designerDayState(currentISO, new Date(nowTick));
+  const isEditable = dayState === "open";
+  const minsLeft = minutesToCutoff(new Date(nowTick));
 
   const updateCount = (key: FormatKey, delta: number) => {
     if (!isEditable) return;
@@ -369,7 +377,7 @@ export function DesignerDailyView({
   const handleSave = async () => {
     if (!dayLoaded) return;
     if (!isEditable) {
-      setSaveError(FUTURE_DAY_MESSAGE);
+      setSaveError(designerDayClosedMessage(currentISO));
       return;
     }
     if (missingFormats.length > 0) {
@@ -463,7 +471,7 @@ export function DesignerDailyView({
     ? new Date(weeklyLogs[currentISO].updatedAt as string).toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit", hour12: true, timeZone: "America/Bogota" })
     : undefined;
   const dayStatus: DayStatus = !isEditable
-    ? { kind: "future" }
+    ? dayState === "future" ? { kind: "future" } : { kind: "closed" }
     : attemptedSave && missingFormats.length > 0
     ? { kind: "missing", n: missingFormats.length }
     : hasUnsavedChanges
@@ -488,7 +496,7 @@ export function DesignerDailyView({
     const items = plan ? [...plan.cl, ...plan.mt] : [];
     const log = weeklyLogs[iso];
     const done = iso === currentISO && dayLoaded ? doneFormats : items.filter((f) => Number(log?.[LOG_FIELD[f.key]] ?? 0) >= 1).length;
-    return { iso, letter: ["L", "M", "X", "J", "V"][idx] ?? "", selected: iso === currentISO, future: !isDesignerEditableDay(iso), done, total: items.length };
+    return { iso, letter: ["L", "M", "X", "J", "V"][idx] ?? "", selected: iso === currentISO, future: designerDayState(iso, new Date(nowTick)) === "future", done, total: items.length };
   });
   const mon = (d: Date) => d.toLocaleDateString("es-ES", { month: "short" }).replace(".", "");
   const first = weekDays[0], last = weekDays[weekDays.length - 1];
@@ -544,8 +552,8 @@ export function DesignerDailyView({
                   <Loader2 className="w-4 h-4 animate-spin" /> Guardando...
                 </motion.span>
               ) : !isEditable ? (
-                <motion.span key="r" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex items-center gap-1.5">
-                  <Lock className="w-4 h-4" /> Solo lectura
+                <motion.span key="r" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className={`flex items-center gap-1.5 ${dayState === "closed" ? "text-red-600 dark:text-red-400" : ""}`}>
+                  <Lock className="w-4 h-4" /> {dayState === "closed" ? `Cerrado ${CUTOFF_LABEL}` : "Solo lectura"}
                 </motion.span>
               ) : showSaved || (hadLog && !hasUnsavedChanges) ? (
                 <motion.span key="d" initial={{ opacity: 0, scale: 0.8 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }} className="flex items-center gap-1.5">
@@ -608,6 +616,7 @@ export function DesignerDailyView({
                     designerId={designerId}
                     date={currentISO}
                     readOnly={!isEditable}
+                    locked={dayState === "closed"}
                     showMissing={attemptedSave}
                     onDelta={(d) => updateCount(f.key, d)}
                     onNote={(v) => updateNote(f.key, v)}
@@ -615,6 +624,23 @@ export function DesignerDailyView({
                 </motion.div>
               ))}
             </motion.div>
+
+            {/* Contenido atrasado del día hábil anterior (se entrega y publica hoy) */}
+            {dow >= 1 && dow <= 5 && dayState !== "future" && (
+              <DesignerLateContent
+                key={`late-${currentISO}`}
+                designerId={designerId}
+                designerName={designerName}
+                deliveredISO={currentISO}
+                planFor={(d) => activeWeekPlan[d]}
+                editable={isEditable && currentISO === todayIsoBogota()}
+                closedReason={
+                  currentISO < todayIsoBogota()
+                    ? "Este día ya pasó: el contenido atrasado solo se entrega el siguiente día hábil, antes de las 6:00 p. m."
+                    : "Ya son más de las 6:00 p. m.: el plazo para entregar contenido atrasado hoy cerró."
+                }
+              />
+            )}
           </div>
 
           {/* Columna derecha */}
@@ -640,6 +666,50 @@ export function DesignerDailyView({
                   className="h-10 w-full rounded-2xl bg-[#EEF0FF] hover:bg-[#E2E6FF] dark:bg-indigo-500/15 dark:hover:bg-indigo-500/25 text-[#4F46E5] dark:text-indigo-300 text-[12.5px] font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
                 />
               </div>
+              {/* Regla de las 6:00 p. m. */}
+                <AnimatePresence mode="wait" initial={false}>
+                  {dayState === "closed" ? (
+                    <motion.div
+                      key="closed"
+                      initial={{ opacity: 0, y: -8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -8 }}
+                      className="flex flex-col gap-2.5 rounded-3xl bg-surface p-5 shadow-[0_4px_20px_#1111130A]"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <span className="w-9 h-9 shrink-0 rounded-xl bg-rose-50 dark:bg-rose-500/10 text-rose-400 grid place-items-center">
+                          <Lock className="w-4 h-4" />
+                        </span>
+                        <h3 className="text-[14px] font-bold text-text-primary leading-tight">Día cerrado a las {CUTOFF_LABEL}</h3>
+                      </div>
+                      <p className="text-[12.5px] leading-snug text-text-secondary">
+                        Lizz publica de {PUBLISH_WINDOW_LABEL}, por eso el contenido se recibe hasta las 6.
+                      </p>
+                      <div className="rounded-2xl bg-amber-50 dark:bg-amber-500/10 px-3 py-2.5 text-[12px] leading-snug font-semibold text-amber-800 dark:text-amber-300">
+                        ¿Te faltó algo? Súbelo el siguiente día hábil en «Contenido atrasado».
+                      </div>
+                    </motion.div>
+                  ) : dayState === "open" ? (
+                    <motion.div
+                      key="open"
+                      initial={{ opacity: 0, y: -8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -8 }}
+                      className={`flex flex-wrap items-center gap-2 rounded-3xl p-4 text-[12.5px] font-semibold ${
+                        minsLeft <= 60
+                          ? "bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-300 border border-red-200 dark:border-red-500/30"
+                          : "bg-surface text-text-secondary border border-[var(--border)]"
+                      }`}
+                    >
+                      <AlarmClock className={`w-4 h-4 ${minsLeft <= 60 ? "animate-pulse" : ""}`} />
+                      <span>
+                        Puedes adjuntar hasta las <b>{CUTOFF_LABEL}</b> · faltan{" "}
+                        <b className="tabular-nums">{minsLeft >= 60 ? `${Math.floor(minsLeft / 60)} h ${minsLeft % 60} min` : `${minsLeft} min`}</b>
+                      </span>
+                      <span className="text-text-tertiary font-medium">Lizz publica de {PUBLISH_WINDOW_LABEL}.</span>
+                    </motion.div>
+                  ) : null}
+                </AnimatePresence>
             </WeekPanel>
           </div>
         </div>
