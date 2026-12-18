@@ -118,6 +118,16 @@ export function designerDayState(iso: string, now = new Date()): DesignerDayStat
   return n.hour < DESIGNER_CUTOFF_HOUR ? "open" : "closed";
 }
 
+/**
+ * Diseñadores SIN regla de cierre de las 6 p. m. ni contenido atrasado
+ * (pueden registrar cualquier día que no sea futuro). Hoy: Miguel.
+ */
+const CUTOFF_EXEMPT = ["7ac48bdf-277f-4324-b9e0-934756830dff", "miguel", "bolivar"];
+export function isCutoffExempt(designerId?: string | null): boolean {
+  const id = (designerId ?? "").toLowerCase();
+  return !!id && CUTOFF_EXEMPT.some((x) => id.includes(x));
+}
+
 /** El diseñador puede registrar/adjuntar en este día (solo hoy antes de las 6 p. m.). */
 export function isDesignerEditableDay(iso: string, now = new Date()): boolean {
   return designerDayState(iso, now) === "open";

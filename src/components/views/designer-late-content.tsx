@@ -147,6 +147,8 @@ export function DesignerLateContent({
   };
 
   const nothingPending = loaded && pending.length === 0;
+  // Si todo el día anterior se entregó a tiempo, no hay nada atrasado que mostrar.
+  if (nothingPending && !hadLate) return null;
 
   return (
     <motion.section
@@ -233,7 +235,7 @@ export function DesignerLateContent({
         </motion.div>
       ) : (
         <motion.div key={sourceISO} variants={staggerContainer} initial="hidden" animate="show" className="grid grid-cols-1 @lg:grid-cols-2 @3xl:grid-cols-3 gap-4">
-          {items.map(({ f, brand }) => {
+          {pending.map(({ f, brand }) => {
             const k = f.key as FormatKey;
             if (deliveredOnTime(k)) {
               // Ya entregado el día original: se muestra para conservar la estructura, sin poder tocarlo
@@ -246,6 +248,15 @@ export function DesignerLateContent({
                     </div>
                     <div className="text-[15px] font-bold text-text-primary leading-tight truncate">{f.title}</div>
                     <div className="text-[11.5px] text-text-tertiary truncate">{f.hint}</div>
+                    {(() => {
+                      const img = String(onTime?.[NOTE_FIELD[k]] ?? "");
+                      return isValidEvidenceUrl(img) ? (
+                        <div className="relative block aspect-square w-[75%] mx-auto overflow-hidden rounded-2xl bg-surface-2">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={img} alt={`Captura de ${f.title}`} className="absolute inset-0 h-full w-full object-cover" />
+                        </div>
+                      ) : null;
+                    })()}
                     <div className="mt-auto rounded-2xl bg-emerald-50 dark:bg-emerald-500/10 px-3 py-2.5 text-[12px] font-semibold text-emerald-700 dark:text-emerald-300 text-center">
                       Entregada a tiempo el {longDay(sourceISO).split(" ")[0]}
                     </div>

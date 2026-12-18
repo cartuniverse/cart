@@ -1,6 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { MAX_QUANTITY, MIN_DESCRIPTION, type ExtraRole, type ExtraStatus } from "./extra-content";
-import { CLOSED_DAY_MESSAGE, CLOSED_LATE_MESSAGE, currentWeekBogota, designerDayClosedMessage, isDesignerEditableDay, isEditableDay, prevBusinessDay, todayIsoBogota, validateEvidenceFile } from "./evidence";
+import { isCutoffExempt, CLOSED_DAY_MESSAGE, CLOSED_LATE_MESSAGE, currentWeekBogota, designerDayClosedMessage, isDesignerEditableDay, isEditableDay, prevBusinessDay, todayIsoBogota, validateEvidenceFile } from "./evidence";
 import type { Client, DailyCommunityLog, DailyDesignLog, DailyVideoLog, Person, Project, Task } from "./types";
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
@@ -1243,8 +1243,19 @@ export async function getDailyDesignLog(
   } catch (err) {
     console.error("Error in getDailyDesignLog:", err);
     if (strict) throw err instanceof Error ? err : new SaveError("No se pudo cargar el día.");
+    return fallbackLog;
   }
 
+  // El servidor respondió pero no tiene el día: si este navegador guarda una copia
+  // local (un guardado que el servidor rechazó), se sube para que todos la vean.
+  if (fallbackLog) {
+    try {
+      const { id: _id, updatedAt: _u, ...rest } = fallbackLog;
+      return await saveDailyDesignLog({ ...rest, designerId: rest.designerId || designerId });
+    } catch (e) {
+      console.warn("No se pudo sincronizar la copia local del día", date, e);
+    }
+  }
   return fallbackLog;
 }
 
@@ -1253,7 +1264,9 @@ export async function saveDailyDesignLog(
 ): Promise<DailyDesignLog> {
   // El diseñador puede guardar días anteriores, pero NUNCA fechas futuras.
   // Solo hoy y antes de las 6:00 p. m. (Bogotá); lo atrasado va por saveLateDesignLog.
-  if (!isDesignerEditableDay(log.date)) throw new SaveError(designerDayClosedMessage(log.date));
+  if (isCutoffExempt(log.designerId)) {
+    if (log.date > todayIsoBogota()) throw new SaveError("No se pueden registrar días futuros.");
+  } else if (!isDesignerEditableDay(log.date)) throw new SaveError(designerDayClosedMessage(log.date));
   const canonicalId = getCanonicalDesignerId(log.designerId);
   const finalId = log.id || `dlog-${log.date}-${canonicalId}`;
   const now = new Date().toISOString();
@@ -1454,9 +1467,9 @@ export async function saveLateDesignLog(
   log: Omit<DailyDesignLog, "id" | "updatedAt" | "lateFrom"> & { lateFrom: string }
 ): Promise<DailyDesignLog> {
   if (!supabase) throw new SaveError("Supabase no está configurado.");
-  const today = todayIsoBogota();
-  if (log.date !== today || !isDesignerEditableDay(today)) throw new SaveError(CLOSED_LATE_MESSAGE);
-  if (log.lateFrom !== prevBusinessDay(today))
+  // El contenido atrasado nunca se bloquea: ni por la hora (6 p. m.) ni por el día.
+  if (log.date > todayIsoBogota()) throw new SaveError("No se puede registrar contenido atrasado en un día futuro.");
+  if (log.lateFrom !== prevBusinessDay(log.date))
     throw new SaveError("Solo se puede entregar como atrasado el contenido del día hábil anterior.");
   const canonicalId = getCanonicalDesignerId(log.designerId);
   const { data, error } = await supabase

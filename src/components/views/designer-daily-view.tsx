@@ -15,7 +15,7 @@ import {
 import type { DailyDesignLog } from "@/lib/types";
 import { EvidenceRequiredModal } from "@/components/evidence-required-modal";
 import { ExtraContentButton } from "@/components/extra-content-button";
-import { CUTOFF_LABEL, PUBLISH_WINDOW_LABEL, designerDayClosedMessage, designerDayState, minutesToCutoff, missingEvidenceKeys, todayIsoBogota } from "@/lib/evidence";
+import { CUTOFF_LABEL, PUBLISH_WINDOW_LABEL, designerDayClosedMessage, designerDayState, isCutoffExempt, minutesToCutoff, missingEvidenceKeys, todayIsoBogota } from "@/lib/evidence";
 import { DesignerLateContent } from "@/components/views/designer-late-content";
 
 // ─── Tipos internos ───────────────────────────────────────────────────────────
@@ -352,7 +352,10 @@ export function DesignerDailyView({
     const t = setInterval(() => setNowTick(Date.now()), 30_000);
     return () => clearInterval(t);
   }, []);
-  const dayState = designerDayState(currentISO, new Date(nowTick));
+  const cutoffExempt = isCutoffExempt(designerId);
+  const rawDayState = designerDayState(currentISO, new Date(nowTick));
+  // Exentos de la regla de las 6 p. m.: cualquier día no futuro queda abierto.
+  const dayState = cutoffExempt && rawDayState === "closed" ? "open" : rawDayState;
   const isEditable = dayState === "open";
   const minsLeft = minutesToCutoff(new Date(nowTick));
 
@@ -626,14 +629,14 @@ export function DesignerDailyView({
             </motion.div>
 
             {/* Contenido atrasado del día hábil anterior (se entrega y publica hoy) */}
-            {dow >= 1 && dow <= 5 && dayState !== "future" && (
+            {!cutoffExempt && dow >= 1 && dow <= 5 && dayState !== "future" && (
               <DesignerLateContent
                 key={`late-${currentISO}`}
                 designerId={designerId}
                 designerName={designerName}
                 deliveredISO={currentISO}
                 planFor={(d) => activeWeekPlan[d]}
-                editable={isEditable && currentISO === todayIsoBogota()}
+                editable
                 closedReason={
                   currentISO < todayIsoBogota()
                     ? "Este día ya pasó: el contenido atrasado solo se entrega el siguiente día hábil, antes de las 6:00 p. m."
@@ -667,7 +670,7 @@ export function DesignerDailyView({
                 />
               </div>
               {/* Regla de las 6:00 p. m. */}
-                <AnimatePresence mode="wait" initial={false}>
+                {!cutoffExempt && <AnimatePresence mode="wait" initial={false}>
                   {dayState === "closed" ? (
                     <motion.div
                       key="closed"
@@ -709,7 +712,7 @@ export function DesignerDailyView({
                       <span className="text-text-tertiary font-medium">Lizz publica de {PUBLISH_WINDOW_LABEL}.</span>
                     </motion.div>
                   ) : null}
-                </AnimatePresence>
+                </AnimatePresence>}
             </WeekPanel>
           </div>
         </div>
